@@ -1,0 +1,148 @@
+// Every mission is written so it can be read by anyone:
+//   "them" is always the target, "you" is always the hunter.
+//
+// House rules for new missions: doable indoors, no touching anyone, no taking
+// or borrowing their things, nothing humiliating, sexual, dangerous or about
+// alcohol, looks, religion, caste, money or marks. The target must be able to
+// answer "did that happen?" with a plain yes or no.
+
+const SAY = [
+  // The word has to come out of the target's mouth in normal talk.
+  'Get them to say the word “exam”.',
+  'Get them to say the word “attendance”.',
+  'Get them to say the word “assignment”.',
+  'Get them to say the word “Maggi”.',
+  'Get them to say the word “chai”.',
+  'Get them to say the word “canteen”.',
+  'Get them to say the word “warden”.',
+  'Get them to say the word “placement”.',
+  'Get them to say the word “WiFi”.',
+  'Get them to say the word “jugaad”.',
+  'Get them to say the word “Sunday”.',
+  'Get them to say the word “password”.',
+  'Get them to say the word “cricket”.',
+  'Get them to say the word “biryani”.',
+  'Get them to say the word “tomorrow”.',
+  'Get them to say the word “serious”.',
+  'Get them to say the word “charger”.',
+  'Get them to say the word “metro”.',
+  'Get them to say the word “impossible”.',
+  'Get them to say the word “goosebumps”.',
+  'Get them to say the word “syllabus”.',
+  'Get them to say the word “dinosaur”.',
+  'Get them to say the word “pineapple”.',
+  'Get them to say the word “Goa”.',
+  'Get them to say any number bigger than one thousand.',
+  'Get them to say the name of any planet except Earth.',
+  'Get them to say the name of a city outside India.',
+  'Get them to say “I don’t know”.',
+  'Get them to say “sorry” to you.',
+  'Get them to say “wait, what?” or “kya?” to something you said.',
+];
+
+const TELL = [
+  'Get them to tell you what they last ate.',
+  'Get them to tell you their favourite childhood cartoon.',
+  'Get them to tell you a story from school.',
+  'Get them to name their all-time favourite film.',
+  'Get them to tell you their dream holiday place.',
+  'Get them to explain a topic from their course to you.',
+  'Get them to explain the rules of any sport or game.',
+  'Get them to tell you how to cook something.',
+  'Get them to recommend you a web series.',
+  'Get them to recommend you a place to eat.',
+  'Get them to give you study advice.',
+  'Get them to give you directions to somewhere on campus.',
+  'Get them to tell you what superpower they would pick.',
+  'Get them to pick a side: dosa or paratha.',
+  'Get them to pick a side: mountains or beaches.',
+  'Get them to tell you the last song they listened to.',
+  'Get them to tell you which teacher they liked best in school.',
+  'Get them to tell you what they wanted to be when they were little.',
+  'Get them to tell you about a dream they had.',
+  'Get them to tell you what time they woke up today.',
+];
+
+const DO = [
+  'Get them to laugh out loud at your joke.',
+  'Get them to sing at least one line of any song.',
+  'Get them to hum a tune.',
+  'Get them to clap.',
+  'Get them to do an impression of a film star or cricketer.',
+  'Get them to do an impression of a teacher.',
+  'Get them to say a film dialogue out loud.',
+  'Get them to show you a dance step.',
+  'Get them to draw something for you on paper or a phone.',
+  'Get them to write your name on something.',
+  'Get them to do a sum in their head for you.',
+  'Get them to spell a hard word out loud.',
+  'Get them to count backwards from ten.',
+  'Get them to try a tongue twister, like “kachcha papad, pakka papad”.',
+  'Get them to answer a riddle, right or wrong.',
+  'Get them to play one round of rock, paper, scissors with you.',
+  'Get them to play a round of antakshari with you.',
+  'Get them to toss a coin and call heads or tails.',
+  'Get them to close their eyes for five seconds.',
+  'Get them to look up at the ceiling because of you.',
+  'Get them to look behind them because of you.',
+  'Get them to stand up from their seat because of you.',
+  'Get them to swap seats or places with you.',
+  'Get them to walk to a window with you and look outside.',
+  'Get them to check the time and tell you.',
+  'Get them to yawn right after you yawn.',
+  'Get them to whisper something to you.',
+  'Get them to give you a thumbs up.',
+  'Get them to salute you.',
+  'Get them to take a bow.',
+  'Get them to snap their fingers.',
+  'Get them to balance on one foot for three seconds.',
+  'Get them to make an animal sound.',
+  'Get them to say your name three times in one minute.',
+  'Get them to call you by a new nickname.',
+  'Get them to agree with something obviously wrong that you said.',
+  'Get them to teach you a word in another language.',
+  'Get them to make a paper plane.',
+  'Get them to thank you for something.',
+  'Get them to ask you “are you okay?” or “what happened?”.',
+];
+
+const PHOTO = [
+  'Get a selfie with them.',
+  'Get a selfie with them where you both make a silly face.',
+  'Get a photo with them where both of you point at the same thing.',
+  'Get them to take a photo of you.',
+  'Get a group photo with them and at least one more person.',
+  'Get a photo of them doing a superhero pose.',
+  'Get a photo of them pretending to be on an important phone call.',
+  'Get a photo of them holding a book or notebook like a detective.',
+  'Get a photo of them showing a victory sign.',
+  'Get them to show you a photo of a pet, a trip or some food on their phone.',
+];
+
+const TALK = [
+  'Get them to give you a compliment.',
+  'Get them to ask you a question about your family or home town.',
+  'Get them to start telling you the plot of a film.',
+  'Get them to argue with you about which phone is best.',
+  'Get them to argue with you about the best cricket team.',
+  'Get them to guess your age, your birthday or your star sign.',
+  'Get them to finish a sentence that you leave half done.',
+  'Get them to repeat something because you “didn’t hear it”.',
+  'Get them to say the same word as you at the same time.',
+  'Get them to talk to you about ghosts or aliens.',
+  'Get them to help you choose between two things.',
+  'Get them to promise you something small.',
+  'Get them to wish you luck.',
+  'Get them to say goodbye to you, then stay in the room yourself.',
+  'Get them to introduce you to someone.',
+];
+
+const build = (kind, list) => list.map((text, i) => ({ id: `${kind}-${i + 1}`, kind, text }));
+
+export const MISSIONS = [
+  ...build('say', SAY),
+  ...build('tell', TELL),
+  ...build('do', DO),
+  ...build('photo', PHOTO),
+  ...build('talk', TALK),
+];

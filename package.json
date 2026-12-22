@@ -1,0 +1,23 @@
+{
+  "name": "undercover-party-game",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A real-life party game of secret missions, played on phones.",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/game.test.js test/missions.test.js test/server.test.js",
+    "test:browser": "node test/browser.mjs"
+  },
+  "dependencies": {
+    "qrcode-generator": "^2.0.4",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^26.3.0"
+  }
+}

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Undercover</title>
+  <meta name="description" content="A party game of secret missions. Everyone has a target. Someone has you.">
+  <meta name="theme-color" content="#1c2bb5">
+  <meta property="og:title" content="Undercover">
+  <meta property="og:description" content="Everyone has a secret target. Someone has you. Join the room.">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <p id="net" role="status" hidden>Reconnecting…</p>
+  <main id="app"></main>
+  <p id="toast" role="alert" hidden></p>
+  <dialog id="sheet"></dialog>
+  <noscript>Undercover needs JavaScript. Please turn it on in your browser.</noscript>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

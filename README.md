@@ -1,0 +1,84 @@
+# Undercover
+
+A real-life party game played on phones. Everyone gets one secret target and one small mission, like *get them to say the word "exam"*. Somebody else has you. It works indoors and needs no GPS, app store or login.
+
+## Start it
+
+You need [Node.js](https://nodejs.org) 20 or newer.
+
+```
+cd Undercover
+npm install
+node server.js
+```
+
+`npm install` is only needed the first time. The window then shows two addresses, for example:
+
+```
+On this laptop:       http://localhost:3000
+Friends, same Wi-Fi:  http://192.168.1.20:3000
+```
+
+Keep the window open while you play. Ctrl+C stops it. A match that was running carries on when you start it again.
+
+## Friends on the same Wi-Fi
+
+1. Put the laptop and all the phones on the same Wi-Fi, or on one phone's hotspot.
+2. Open the address on any phone or the laptop and tap **Start a room**.
+3. Friends scan the QR code, or open the address and type the four-letter code.
+
+**If phones can't open the page:**
+
+- Windows may ask about the firewall the first time. Allow Node.js on **private** networks.
+- If you missed that question: Windows Security > Firewall & network protection > Allow an app through firewall > tick Node.js for Private. The Wi-Fi itself must also be set to Private in Windows Settings.
+- Many college and hostel networks stop devices from seeing each other. Use a phone hotspot instead.
+- If the address shown is wrong, run `ipconfig` and use the IPv4 address under Wi-Fi.
+
+## Rules
+
+- 3 to 40 players, 20 to 60 minutes.
+- Hold the blue button to read your secret. Let go and it is hidden.
+- Did your mission? Tap **Mission done**. Your target has 2 minutes to say yes or no on their phone.
+- If they say no, or don't answer, everyone else gets 1 minute to vote, including people who are out. The host's vote breaks a tie. If there is still no decision, the target stays in.
+- If it didn't count, you get a new mission for the same target and wait 45 seconds before claiming again.
+- When you catch someone, you get their target and a new mission.
+- Each player can change their mission twice.
+- Last one in wins. If time runs out, most catches wins; a tie goes to whoever was never caught, and can be shared.
+
+**When things go wrong**
+
+| What happens | What the game does |
+|---|---|
+| Phone locks, page refreshes, signal drops | Your seat is kept. Open the page again. |
+| You must switch phone or browser | Join > "I was already in this room", with your nickname and PIN (shown in the lobby and menu). |
+| Someone leaves | Their hunter gets their target. Nobody gets a point. |
+| Someone goes home without leaving | The host removes them from the menu. |
+| The host leaves, or their phone is away for a minute | Another player becomes host. |
+| Two people finish at once | Both count. If the last two claim each other, the first tap is settled first. |
+| Time runs out during a claim | That claim is settled first, then the match ends. |
+
+## Tests
+
+```
+npm test
+npm run test:browser
+```
+
+The first checks the rules (including 300 random matches), the missions and the server. The second plays a full match with seven phones in hidden Chrome and saves pictures in `test/shots`. If Chrome is somewhere unusual, set `CHROME` to its path.
+
+## Putting it online later
+
+It is one Node server with no database. On a host such as Render: build command `npm install`, start command `npm start`. It uses the host's `PORT` by itself.
+
+- **Installing it as an app** needs `https`, so that works once it is online. Over home Wi-Fi it is a normal web page.
+- **Saved matches** are kept in `data/rooms.json` (change with `DATA_FILE`). Free hosts often wipe files when they restart or go to sleep, so a match could be lost there. For safe restarts online, use a host with a disk.
+- Run only one copy of the server, because rooms live in its memory.
+
+## Files
+
+- `src/missions.js`: all the missions. Add your own here.
+- `src/game.js`: the rules, with timings at the top.
+- `src/app.js`: web server, WebSockets, saving.
+- `public/`: what the phone shows.
+
+Fonts: Bricolage Grotesque and Kalam, both under the SIL Open Font License (see `public/fonts`).
