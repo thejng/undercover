@@ -4,7 +4,7 @@
 // current time, so the rules can be tested without waiting for a clock.
 // A room is plain JSON, so it can be written to disk and read back as it is.
 import { randomInt, randomBytes } from 'node:crypto';
-import { MISSIONS } from './missions.js';
+import { MISSIONS, MODES } from './missions.js';
 
 export const RULES = {
   MIN_PLAYERS: 3,
@@ -18,6 +18,9 @@ export const RULES = {
   COOLDOWN_MS: 45_000, // wait after a claim that did not count
   HOST_AWAY_MS: 60_000, // then somebody else becomes host
   RESTART_GRACE_MS: 60_000,
+  LIVES: [1, 3], // what the host can pick
+  OWN_EACH: 3, // missions one player may write
+  OWN_LENGTH: 60,
 };
 
 export class GameError extends Error {
@@ -30,7 +33,7 @@ export class GameError extends Error {
 const fail = (code, message, extra) => { throw new GameError(code, message, extra); };
 
 const MISSION_BY_ID = new Map(MISSIONS.map((m) => [m.id, m]));
-const missionText = (id) => MISSION_BY_ID.get(id)?.text ?? '';
+const missionText = (room, id) => (MISSION_BY_ID.get(id) ?? room.own.find((m) => m.id === id))?.text ?? '';
 
 // ---------- small helpers ----------
 
@@ -75,29 +78,33 @@ function freeName(room, raw) {
   }
 }
 
+// Three digits: colour, face, disguise. The phone draws the picture.
+const cleanAvatar = (raw) => (/^[0-7]{3}$/.test(raw) ? String(raw) : Array.from({ length: 3 }, () => randomInt(8)).join(''));
+
 function notice(player, text, kind = 'info') {
   player.notice = { n: (player.notice?.n ?? 0) + 1, text, kind };
 }
 
 // ---------- room and lobby ----------
 
-export function createRoom(code, hostName, now) {
+export function createRoom(code, hostName, now, avatar) {
   const room = {
-    code, phase: 'lobby', round: 1, minutes: 30, hostId: null,
+    code, phase: 'lobby', round: 1, minutes: 30, mode: 'normal', lives: 1, hostId: null,
     createdAt: now, touchedAt: now, startedAt: null, endsAt: null, endedAt: null,
     final: false, nextId: 1, order: [], players: {},
     claims: [], log: [], usedMissions: [], result: null,
+    own: [], night: {},
   };
-  const player = addPlayer(room, hostName, now);
+  const player = addPlayer(room, hostName, now, avatar);
   room.hostId = player.id;
   return { room, player };
 }
 
-function addPlayer(room, rawName, now) {
+function addPlayer(room, rawName, now, avatar) {
   const name = freeName(room, rawName);
   const id = `p${room.nextId++}`;
   const player = {
-    id, name, token: token(), pin: pin(), joinedAt: now,
+    id, name, avatar: cleanAvatar(avatar), token: token(), pin: pin(), joinedAt: now,
     online: false, awaySince: now, status: 'waiting', notice: null, pinFails: 0,
     ...freshMatchFields(),
   };
@@ -108,14 +115,14 @@ function addPlayer(room, rawName, now) {
 
 const freshMatchFields = () => ({
   targetId: null, missionId: null, assignment: 0, swaps: RULES.SWAPS, cooldownUntil: 0,
-  kills: 0, lastKillAt: null, outAt: null, seenMissions: [], disputes: 0,
+  kills: 0, lastKillAt: null, outAt: null, seenMissions: [], disputes: 0, lives: 1,
 });
 
-export function join(room, name, now) {
+export function join(room, name, now, avatar) {
   room.touchedAt = now;
   if (room.phase === 'playing') fail('started', 'This match has already started. Ask the host to add you in the next round.');
   if (present(room).length >= RULES.MAX_PLAYERS) fail('full', `This room is full (${RULES.MAX_PLAYERS} players).`);
-  const player = addPlayer(room, name, now);
+  const player = addPlayer(room, name, now, avatar);
   if (room.phase === 'ended') player.status = 'waiting';
   return player;
 }
@@ -161,6 +168,53 @@ export function setMinutes(room, id, minutes) {
   room.minutes = m;
 }
 
+export function setMode(room, id, mode) {
+  needHost(room, id);
+  if (room.phase !== 'lobby') fail('phase', 'The match has already started.');
+  if (!MODES.some((m) => m.id === mode)) fail('mode', 'Pick one of the modes.');
+  room.mode = mode;
+}
+
+export function setLives(room, id, lives) {
+  needHost(room, id);
+  if (room.phase !== 'lobby') fail('phase', 'The match has already started.');
+  if (!RULES.LIVES.includes(lives)) fail('lives', 'Pick 1 or 3 lives.');
+  room.lives = lives;
+}
+
+export function setAvatar(room, id, avatar) {
+  if (room.phase === 'playing') fail('phase', 'Change your face after the match.');
+  room.players[id].avatar = cleanAvatar(avatar);
+}
+
+// ---------- missions written by the players ----------
+
+export function addOwn(room, id, raw) {
+  if (room.phase !== 'lobby') fail('phase', 'You can add missions before a match starts.');
+  const text = String(raw ?? '').normalize('NFKC').replace(/[\p{C}<>]/gu, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^get them to\s*/i, '').replace(/[.\s]+$/, '');
+  if ([...text].length < 4) fail('own', 'Write a little more.');
+  if ([...text].length > RULES.OWN_LENGTH) fail('own', `Keep it under ${RULES.OWN_LENGTH} letters.`);
+  if (room.own.filter((m) => m.by === id).length >= RULES.OWN_EACH) fail('own', `You can add ${RULES.OWN_EACH} missions. Delete one first.`);
+  const full = `Get them to ${text}.`;
+  if (room.own.some((m) => m.text.toLowerCase() === full.toLowerCase())) fail('own', 'Someone already added that one.');
+  room.own.push({ id: `own-${room.nextId++}`, by: id, byName: room.players[id].name, text: full, ok: id === room.hostId });
+}
+
+export function allowOwn(room, id, ownId) {
+  needHost(room, id);
+  const m = room.own.find((o) => o.id === ownId);
+  if (m) m.ok = true;
+}
+
+export function dropOwn(room, id, ownId) {
+  if (room.phase !== 'lobby') fail('phase', 'You can change missions before a match starts.');
+  const m = room.own.find((o) => o.id === ownId);
+  if (!m) return;
+  if (m.by !== id) needHost(room, id);
+  room.own = room.own.filter((o) => o !== m);
+}
+
 function handOverHost(room) {
   const people = present(room).filter((p) => p.id !== room.hostId);
   const next = people.find((p) => p.online) ?? people[0];
@@ -189,7 +243,7 @@ export function start(room, id, now, rng = randomInt) {
 
   // One shuffled circle: each person hunts the next one along.
   const loop = shuffled(people, rng);
-  for (const p of loop) Object.assign(p, freshMatchFields(), { status: 'in', notice: null });
+  for (const p of loop) Object.assign(p, freshMatchFields(), { status: 'in', notice: null, lives: room.lives });
   loop.forEach((p, i) => assign(room, p, loop[(i + 1) % loop.length].id, rng));
 }
 
@@ -200,10 +254,16 @@ function assign(room, player, targetId, rng) {
 
 function giveMission(room, player, rng) {
   const heldNow = new Set(alive(room).map((p) => p.missionId));
-  const fresh = (m) => !heldNow.has(m.id) && !player.seenMissions.includes(m.id);
-  let pool = MISSIONS.filter((m) => fresh(m) && !room.usedMissions.includes(m.id));
-  if (!pool.length) { room.usedMissions = []; pool = MISSIONS.filter(fresh); }
-  if (!pool.length) { player.seenMissions = []; pool = MISSIONS.filter((m) => !heldNow.has(m.id)); }
+  const all = [...MISSIONS.filter((m) => m.mode === room.mode), ...room.own.filter((m) => m.ok)];
+  const free = (m) => !heldNow.has(m.id);
+  const fresh = (m) => free(m) && !player.seenMissions.includes(m.id);
+  let pool = all.filter((m) => fresh(m) && !room.usedMissions.includes(m.id));
+  if (!pool.length) { room.usedMissions = []; pool = all.filter(fresh); }
+  if (!pool.length) { player.seenMissions = []; pool = all.filter(free); }
+  if (!pool.length) pool = MISSIONS.filter(free);
+  // Missions the group wrote are the best part, so half the time use one that is left.
+  const ours = pool.filter((m) => m.by);
+  if (ours.length && ours.length < pool.length && rng(2) === 0) pool = ours;
   const mission = pool[rng(pool.length)];
   room.usedMissions.push(mission.id);
   player.seenMissions.push(mission.id);
@@ -335,6 +395,19 @@ function eliminate(room, c, now, rng, byVote = false) {
   // a moment later: they finished the mission while they were still in.
   hunter.kills++;
   hunter.lastKillAt = now;
+  target.lives--;
+  if (target.lives > 0) {
+    // Everyone may know that a life is gone. Only the recap says who took it.
+    const left = `${target.lives} ${target.lives === 1 ? 'life' : 'lives'}`;
+    room.log.push({ type: 'hit', hunterId: hunter.id, targetId: target.id, missionId: c.missionId, at: now, byVote, lives: target.lives });
+    notice(target, `You lost a life. You have ${left} left, and someone is still after you.`, 'bad');
+    if (hunter.status === 'in' && hunter.targetId === target.id) {
+      giveMission(room, hunter, rng);
+      hunter.cooldownUntil = now + RULES.COOLDOWN_MS;
+      notice(hunter, `You got ${target.name}! They have ${left} left. New mission, same target.`, 'good');
+    } else notice(hunter, `It counted: you got ${target.name}.`, 'good');
+    return settle(room, now);
+  }
   target.status = 'out';
   target.outAt = now;
   room.log.push({ type: 'out', hunterId: hunter.id, targetId: target.id, missionId: c.missionId, at: now, byVote });
@@ -430,13 +503,23 @@ function finish(room, reason, now) {
       winners = people.filter((p) => p.kills === best);
       const stillIn = winners.filter((p) => p.status === 'in'); // a tie goes to whoever was never caught
       if (stillIn.length) winners = stillIn;
+      const lives = Math.max(...winners.map((p) => p.lives)); // then to whoever has more lives left
+      winners = winners.filter((p) => p.lives === lives);
     }
   }
   room.phase = 'ended';
   room.endedAt = now;
   room.claims = [];
   room.result = { reason, winnerIds: winners.map((p) => p.id) };
-  for (const p of everyone(room)) p.notice = null;
+  for (const p of everyone(room)) {
+    p.notice = null;
+    if (p.status === 'waiting') continue;
+    const sofar = room.night[p.id] ?? { wins: 0, kills: 0, rounds: 0 };
+    room.night[p.id] = {
+      name: p.name, avatar: p.avatar, rounds: sofar.rounds + 1,
+      wins: sofar.wins + (winners.includes(p) ? 1 : 0), kills: sofar.kills + p.kills,
+    };
+  }
 }
 
 // Called about once a second. Returns true when something changed.
@@ -462,6 +545,9 @@ export function tick(room, now, rng = randomInt) {
 
 // After the server comes back, give people time to answer what was open.
 export function wake(room, now) {
+  // Rooms saved by an older version of the game.
+  room.mode ??= 'normal'; room.lives ??= 1; room.own ??= []; room.night ??= {};
+  for (const p of everyone(room)) { p.avatar = cleanAvatar(p.avatar); p.lives ??= 1; }
   for (const p of everyone(room)) { p.online = false; p.awaySince = now; }
   for (const c of room.claims) c.deadline = Math.max(c.deadline, now + RULES.RESTART_GRACE_MS);
 }
@@ -487,12 +573,24 @@ export function viewFor(room, id, now) {
   const view = {
     code: room.code, phase: room.phase, round: room.round, now,
     minutes: room.minutes, hostId: room.hostId,
-    limits: { min: RULES.MIN_PLAYERS },
-    me: { id, name: me.name, pin: me.pin, status: me.status, notice: me.notice && { ...me.notice } },
-    players: everyone(room).map((p) => ({ id: p.id, name: p.name, status: p.status, online: p.online })),
+    mode: room.mode, modeName: MODES.find((m) => m.id === room.mode).name, lives: room.lives,
+    limits: { min: RULES.MIN_PLAYERS, own: RULES.OWN_LENGTH },
+    me: { id, name: me.name, avatar: me.avatar, pin: me.pin, status: me.status, notice: me.notice && { ...me.notice } },
+    players: everyone(room).map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, status: p.status, online: p.online, lives: p.lives })),
   };
   if (room.phase === 'playing') Object.assign(view, playingView(room, me));
+  if (room.phase === 'lobby') {
+    view.modes = MODES;
+    view.ownReady = room.own.filter((m) => m.ok).length;
+    // The host checks every mission. Everyone else sees only their own, so the rest stay a surprise.
+    view.own = room.own.filter((m) => m.by === id || room.hostId === id)
+      .map((m) => ({ id: m.id, text: m.text, ok: m.ok, mine: m.by === id, by: m.byName }));
+  }
   if (room.phase === 'ended') view.recap = recap(room);
+  if (room.phase !== 'playing' && room.round > 1) {
+    view.night = Object.values(room.night).map((n) => ({ name: n.name, avatar: n.avatar, wins: n.wins, kills: n.kills, rounds: n.rounds }))
+      .sort((a, b) => b.wins - a.wins || b.kills - a.kills);
+  }
   return view;
 }
 
@@ -500,12 +598,12 @@ function playingView(room, me) {
   const name = (pid) => room.players[pid].name;
   const out = { endsAt: room.endsAt, final: room.final };
   out.me = {
-    id: me.id, name: me.name, pin: me.pin, status: me.status,
+    id: me.id, name: me.name, avatar: me.avatar, pin: me.pin, status: me.status, lives: me.lives,
     notice: me.notice && { ...me.notice }, kills: me.kills,
   };
 
   if (me.status === 'in') {
-    out.secret = { target: name(me.targetId), mission: missionText(me.missionId), assignment: me.assignment };
+    out.secret = { target: name(me.targetId), avatar: room.players[me.targetId].avatar, mission: missionText(room, me.missionId), assignment: me.assignment };
     out.me.swaps = me.swaps;
     out.me.cooldownUntil = me.cooldownUntil;
   }
@@ -515,23 +613,23 @@ function playingView(room, me) {
   }
 
   const incoming = incomingFor(room, me.id);
-  if (incoming) out.incoming = { id: incoming.id, mission: missionText(incoming.missionId), deadline: incoming.deadline };
+  if (incoming) out.incoming = { id: incoming.id, mission: missionText(room, incoming.missionId), deadline: incoming.deadline };
   const onTrial = room.claims.find((c) => c.targetId === me.id && c.status === 'voting');
-  if (onTrial) out.onTrial = { id: onTrial.id, mission: missionText(onTrial.missionId), deadline: onTrial.deadline, noAnswer: !!onTrial.noAnswer };
+  if (onTrial) out.onTrial = { id: onTrial.id, mission: missionText(room, onTrial.missionId), deadline: onTrial.deadline, noAnswer: !!onTrial.noAnswer };
 
   // A dispute can only be judged if people know what is claimed, so the jury is
   // told the target and that one mission. Never who made the claim.
   const trial = room.claims.find((c) => c.status === 'voting' && !c.votes[me.id] && jurors(room, c).some((p) => p.id === me.id));
   if (trial) {
     out.trial = {
-      id: trial.id, target: name(trial.targetId), mission: missionText(trial.missionId), deadline: trial.deadline,
+      id: trial.id, target: name(trial.targetId), mission: missionText(room, trial.missionId), deadline: trial.deadline,
       noAnswer: !!trial.noAnswer,
     };
   }
 
   if (me.status === 'out') {
     const hit = room.log.find((e) => e.type === 'out' && e.targetId === me.id);
-    out.gotBy = { name: name(hit.hunterId), mission: missionText(hit.missionId), at: hit.at };
+    out.gotBy = { name: name(hit.hunterId), mission: missionText(room, hit.missionId), at: hit.at };
   }
   // Public news: who is gone, never who did it.
   out.feed = room.log.map((e) => ({ type: e.type, name: name(e.targetId), at: e.at }));
@@ -540,21 +638,30 @@ function playingView(room, me) {
 
 function recap(room) {
   const name = (pid) => room.players[pid]?.name ?? 'Someone';
-  const outs = room.log.filter((e) => e.type === 'out');
+  const outs = room.log.filter((e) => e.type === 'out' || e.type === 'hit');
+  const quickest = {}; // hunter -> their shortest wait between two catches
+  const since = {};
+  for (const e of outs) {
+    const took = e.at - (since[e.hunterId] ?? room.startedAt);
+    since[e.hunterId] = e.at;
+    quickest[e.hunterId] = Math.min(took, quickest[e.hunterId] ?? Infinity);
+  }
   const inMatch = everyone(room).filter((p) => p.status !== 'waiting');
   const line = (e) => ({
     type: e.type, target: name(e.targetId), hunter: e.hunterId ? name(e.hunterId) : null,
-    mission: e.missionId ? missionText(e.missionId) : null, after: e.at - room.startedAt, byVote: !!e.byVote,
+    mission: e.missionId ? missionText(room, e.missionId) : null, after: e.at - room.startedAt, byVote: !!e.byVote, lives: e.lives ?? 0,
   });
   return {
+    key: `${room.code}-${room.startedAt}`,
     reason: room.result.reason,
     winners: room.result.winnerIds.map(name),
+    winnerIds: [...room.result.winnerIds],
     length: room.endedAt - room.startedAt,
     story: room.log.map(line),
-    scores: inMatch.map((p) => ({ id: p.id, name: p.name, kills: p.kills, status: p.status }))
+    scores: inMatch.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, kills: p.kills, status: p.status, fastest: quickest[p.id] ?? null }))
       .sort((a, b) => b.kills - a.kills || (b.status === 'in') - (a.status === 'in')),
     unfinished: inMatch.filter((p) => p.status === 'in' && p.targetId)
-      .map((p) => ({ hunter: p.name, target: name(p.targetId), mission: missionText(p.missionId) })),
+      .map((p) => ({ hunter: p.name, target: name(p.targetId), mission: missionText(room, p.missionId) })),
     awards: awards(room, outs, inMatch, name),
   };
 }
@@ -565,7 +672,7 @@ function awards(room, outs, people, name) {
   if (outs.length) {
     const top = Math.max(...people.map((p) => p.kills));
     const best = people.filter((p) => p.kills === top);
-    if (top > 1 && best.length === 1) add('Smoothest talker', best[0].name, `Got ${top} people and kept a straight face.`);
+    if (top > 1 && best.length === 1) add('Smoothest talker', best[0].name, `Made ${top} catches and kept a straight face.`);
 
     let prev = {};
     let fastest = null;
@@ -576,8 +683,8 @@ function awards(room, outs, people, name) {
     }
     add('Fastest work', name(fastest.e.hunterId), `Got ${name(fastest.e.targetId)} in ${duration(fastest.took)}.`);
     add('Too trusting', name(outs[0].targetId), 'The first one to be caught.');
-    const last = outs.at(-1);
-    if (outs.length > 2) add('So close', name(last.targetId), 'The last one to be caught.');
+    const last = outs.findLast((e) => e.type === 'out');
+    if (last && outs.length > 2 && last.targetId !== outs[0].targetId) add('So close', name(last.targetId), 'The last one to be caught.');
   }
   const arguer = [...people].sort((a, b) => b.disputes - a.disputes)[0];
   if (arguer?.disputes) add('Future lawyer', arguer.name, arguer.disputes > 1 ? `Said “that never happened” ${arguer.disputes} times.` : 'Took it to a group vote.');

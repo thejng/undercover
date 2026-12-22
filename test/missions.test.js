@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MISSIONS } from '../src/missions.js';
+import { MISSIONS, MODES } from '../src/missions.js';
 
 test('there are more than 80 different missions', () => {
   assert.ok(MISSIONS.length >= 80, `only ${MISSIONS.length}`);
@@ -16,7 +16,19 @@ test('missions fit on a phone and use the right wording', () => {
   }
 });
 
+test('every mode has enough missions of its own', () => {
+  for (const { id, name, about } of MODES) {
+    assert.ok(name && about);
+    assert.ok(MISSIONS.filter((m) => m.mode === id).length >= 40, id);
+  }
+  assert.ok(MISSIONS.every((m) => MODES.some((x) => x.id === m.mode)));
+});
+
 test('no mission breaks the house rules', () => {
-  const banned = /\b(kiss|hug|touch|hold hands|high.?five|beer|drunk|alcohol|daaru|smoke|steal|borrow|lend|money|pay|rupee|undress|shirt|crush|girlfriend|boyfriend|date|fat|ugly|religion|caste|slap|push|jump off|run|stairs|roof|balcony|marks|cgpa)\b/i;
-  for (const { text } of MISSIONS) assert.doesNotMatch(text, banned, text);
+  const never = /\b(kiss|hug|touch|hold hands|high.?five|beer|drunk|alcohol|daaru|smoke|steal|borrow|lend|money|pay|rupee|undress|shirt|sexy?|body|fat|ugly|religion|caste|slap|push|jump off|run|stairs|roof|balcony|marks|cgpa)\b/i;
+  const spicyOnly = /\b(crush|girlfriend|boyfriend|date|ex|flirting|love life)\b/i;
+  for (const { text, mode } of MISSIONS) {
+    assert.doesNotMatch(text, never, text);
+    if (mode !== 'spicy') assert.doesNotMatch(text, spicyOnly, text);
+  }
 });

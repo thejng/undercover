@@ -66,10 +66,15 @@ async function phone(name, size = { width: 390, height: 780 }) {
     await page.waitForFunction(() => !document.getElementById('secret'));
     return { target: s.target, mission: s.all.split('Your mission')[1].trim() };
   };
+  p.shut = () => page.evaluate(() => document.getElementById('sheet').close());
   p.claim = async () => { await p.tap('[data-do=claim]'); await p.sure(); };
   phones.push(p);
   return p;
 }
+const until = async (f) => {
+  for (let i = 0; i < 100; i++) { if (f()) return; await new Promise((r) => setTimeout(r, 50)); }
+  throw new Error('never happened');
+};
 const two = (x) => String(x).padStart(2, '0');
 const by = (name) => phones.find((p) => p.name === name);
 
@@ -83,7 +88,7 @@ try {
   await host.tap('[data-go=create]');
   await host.page.type('#name', 'Aman');
   await host.shot('create');
-  await host.tap('form .btn');
+  await host.tap('form .btn.tall');
   await host.see('Room code');
   const code = host.page.url().slice(-4);
   assert.match(code, /^[A-Z]{4}$/);
@@ -98,14 +103,14 @@ try {
     } else await p.page.goto(`${base}/${code}`);
     if (name === 'Kabir') { // tries a name that is taken first
       await p.page.type('#name', 'riya');
-      await p.tap('form .btn');
+      await p.tap('form .btn.tall');
       await p.see('already called');
       await p.shot('name-taken');
       assert.equal(await p.page.$eval('#name', (e) => e.value), 'riya 2');
       await p.page.$eval('#name', (e) => { e.value = ''; });
     }
     await p.page.type('#name', name);
-    await p.tap('form .btn');
+    await p.tap('form .btn.tall');
     await p.see('Waiting for the host');
     if (name === 'Riya') {
       await host.see('Waiting for 1 more');
@@ -113,8 +118,40 @@ try {
     }
   }
   await host.see('7 players');
+  await host.see('New here?');
+  await host.tap('[data-do=modes]'); await host.see('Close friends only'); await host.shot('modes');
+  await host.tap('[data-mode=filmy]');
+  await by('Kabir').see('Filmy mode');
+  // A player writes a mission, the host allows it, the others only learn that there is one.
+  const R = by('Riya');
+  await R.tap('[data-do=own]');
+  await R.page.type('#own', 'say secretword');
+  await R.tap('.own-form .btn');
+  await R.see('waiting for the host');
+  assert.equal(await R.page.$eval('#own', (e) => e.value), '');
+  await R.tap('.own-form .btn');
+  await R.see('Write a little more');
+  await R.shot('own-player');
+  await R.shut();
+  await host.tap('[data-do=own]');
+  await host.see('say secretword');
+  await host.shot('own-host');
+  await host.tap('[data-own=own-ok]');
+  await host.page.waitForFunction(() => !document.querySelector('[data-own=own-ok]'));
+  await host.shut();
+  await by('Zoya').see('(1 in)');
+  assert.ok(!by('Zoya').frames.some((f) => f.includes('secretword')), 'own missions stay a surprise');
+  const dev = by('Dev');
+  const savedFace = () => dev.page.evaluate(() => JSON.parse(localStorage.getItem('undercover.face')));
+  const faceWas = await savedFace();
+  await dev.tap('[data-do=face]'); await dev.tap('#sheet [data-part="2"]'); await dev.shot('face');
+  await dev.tap('#sheet .stack .btn');
+  const faceNow = await savedFace();
+  assert.notEqual(faceNow, faceWas);
+  await until(() => Object.values(app.rooms.get(code).players).find((x) => x.name === 'Dev').avatar === faceNow);
+  ok('mode picked, own mission checked by the host, face changed');
   await host.tap('[data-m="20"]');
-  await by('Riya').see('The match is 20 minutes');
+  await by('Riya').see('20 minutes, 1 life each');
   await host.shot('lobby-host', true);
   await host.shot('lobby-host-screen');
   await by('Venkatanarasim').shot('lobby-small-phone', true);
@@ -122,26 +159,28 @@ try {
 
   // ---- the longest secrets fit on the paper ----
   const tight = await by('Venkatanarasim').page.evaluate(async (missions) => {
+    const { faceSvg } = await import('/face.js');
     await document.fonts.ready;
     await document.fonts.load('700 20px Kalam');
     const box = document.createElement('div');
     box.className = 'chit-space';
     document.getElementById('app').append(box);
     const bad = missions.filter((m) => {
-      box.innerHTML = '<div class="chit open"><small>Your target</small><span class="who">WWVenkatanaras</span><small>Your mission</small></div>';
+      box.innerHTML = `<div class="chit open">${faceSvg('013', 52)}<small>Your target</small><span class="who">WWVenkatanaras</span><small>Your mission</small></div>`;
       const c = box.firstChild;
       c.append(m);
       return c.scrollHeight > c.clientHeight || c.scrollWidth > c.clientWidth;
     });
     box.remove();
     return bad;
-  }, MISSIONS.map((m) => m.text));
+  }, [...MISSIONS.map((m) => m.text), `Get them to ${'wonderful day '.repeat(5).slice(0, 60)}.`]);
   assert.deepEqual(tight, [], 'these missions do not fit on a small phone');
   ok('every mission fits on a small phone');
 
   // ---- secrets ----
   await host.tap('[data-do=start]');
   await Promise.all(phones.map((p) => p.see('Hold to read')));
+  await host.see('Hide your screen');
   await host.shot('match-closed');
   host.shootSecret = 'match-holding';
   by('Venkatanarasim').shootSecret = 'match-holding-small-phone';
@@ -153,11 +192,18 @@ try {
   assert.equal(first.get(loop[6]).target, 'Aman');
   ok(`one loop of seven: ${loop.join(' > ')}`);
   for (const p of phones) for (const [name, s] of first) {
-    if (name !== p.name) assert.ok(!p.frames.some((f) => f.includes(JSON.stringify(s.mission).slice(1, -1))), `${p.name} received ${name}'s mission`);
+    if (name !== p.name) assert.ok(!p.frames.some((f) => f.includes('"phase":"playing"') && f.includes(JSON.stringify(s.mission).slice(1, -1))), `${p.name} received ${name}'s mission`);
   }
   ok('no phone was sent another player’s mission');
 
   const [A, B, C, D, E, F, G] = loop.map(by);
+  await A.see('Now lock your phone');
+  await A.shot('tip-after-reading');
+  await A.tap('[data-do=tip]');
+  await A.see('someone has you too');
+  await A.tap('[data-do=tip]');
+  assert.equal(await A.page.$('.tip'), null);
+  ok('tips come one at a time and go away');
 
   // ---- a refresh keeps the seat ----
   await C.page.reload();
@@ -244,7 +290,7 @@ try {
   await spare.page.type('#name', 'Aman');
   await spare.page.type('#pin', pin);
   await spare.shot('pin');
-  await spare.tap('form .btn');
+  await spare.tap('form .btn.tall');
   await spare.see('Hold to read');
   await A.see('moved to another phone');
   ok('seat moved to a new phone with the PIN');
@@ -258,6 +304,13 @@ try {
   await Promise.all([spare, B, C, E, F, G].map((p) => p.see(winner)));
   await E.shot('recap', true);
   await spare.shot('recap-top');
+  await E.tap('[data-do=card]');
+  await E.page.waitForSelector('#sheet img.card', { timeout: 8000 });
+  const card = await E.page.$eval('#sheet img.card', (i) => i.src);
+  fs.writeFileSync(path.join(shots, 'card.png'), Buffer.from(card.split(',')[1], 'base64'));
+  await E.shot('card-sheet');
+  await E.shut();
+  ok('result picture made');
   const small2 = by('Venkatanarasim');
   if (small2 !== D && small2 !== A) await small2.shot('recap-small-phone', true);
   ok(winner);
@@ -268,14 +321,36 @@ try {
   const nextHost = await Promise.any(rest.map(async (p) => { await p.page.waitForSelector('[data-do=again]', { timeout: 8000 }); return p; }));
   await nextHost.tap('[data-do=again]');
   await nextHost.see('5 players');
+  await nextHost.see('Tonight so far');
+  await nextHost.tap('[data-do=lives][data-n="3"]');
+  await rest.find((p) => p !== nextHost).see('3 lives each');
+  await nextHost.shot('lobby-round-two', true);
   await nextHost.tap('[data-do=start]');
   await Promise.all(rest.map((p) => p.see('Hold to read')));
   ok(`host left, ${nextHost.name} started round two`);
 
-  // ---- time runs out with no catches ----
+  // ---- three lives ----
+  const hunted = by((await nextHost.secret()).target);
+  await nextHost.claim();
+  await hunted.see('Did someone just get you?');
+  await hunted.tap('[data-do=yes]'); await hunted.see('You will lose a life'); await hunted.sure();
+  await hunted.see('You lost a life');
+  assert.ok(!(await hunted.page.$eval('.note', (e) => e.innerText)).includes(nextHost.name));
+  await hunted.shot('life-lost');
+  await nextHost.see('New mission, same target');
+  await nextHost.shot('life-taken', true);
+  assert.equal((await nextHost.secret()).target, hunted.name);
+  ok('three lives: a life is lost, the hunt goes on');
+
+  // ---- time runs out ----
   app.rooms.get(code).endsAt = Date.now();
-  await Promise.all(rest.map((p) => p.see('Nobody wins')));
-  await nextHost.shot('recap-nobody', true);
+  await Promise.all(rest.map((p) => p.see(`${nextHost.name} wins`)));
+  await nextHost.shot('recap-two', true);
+  await hunted.tap('[data-do=leave]'); await hunted.sure();
+  await hunted.tap('[data-go=games]');
+  await hunted.see('Saved only on this phone');
+  assert.equal((await hunted.page.$$('.story li')).length, 2);
+  await hunted.shot('past-games');
   ok('time up ends the match');
 
   assert.deepEqual(problems, []);

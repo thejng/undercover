@@ -1,5 +1,6 @@
 // The server: web pages, WebSockets and the clock. All rules live in game.js.
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -74,7 +75,10 @@ export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000, public
     fs.readFile(file, (err, body) => {
       if (err) return send(404, 'text/plain; charset=utf-8', 'Not found');
       const cache = wanted.startsWith('fonts/') ? { 'cache-control': 'public, max-age=31536000, immutable' } : {};
-      send(200, TYPES[path.extname(file)] ?? 'application/octet-stream', body, cache);
+      // Phones ask "has this changed?" and usually get a tiny "no" instead of the whole file.
+      const etag = `"${createHash('sha1').update(body).digest('base64url')}"`;
+      if (String(req.headers['if-none-match'] ?? '').replace(/^W\//, '') === etag) { res.writeHead(304, { etag, 'cache-control': 'no-cache', ...cache }); return res.end(); }
+      send(200, TYPES[path.extname(file)] ?? 'application/octet-stream', body, { etag, ...cache });
     });
   });
 
@@ -140,11 +144,11 @@ export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000, public
       if (rooms.size >= MAX_ROOMS) throw new G.GameError('busy', 'Too many games are running. Try again later.');
       let code;
       do code = G.makeCode(); while (rooms.has(code));
-      const { room, player } = G.createRoom(code, m.name, t);
+      const { room, player } = G.createRoom(code, m.name, t, m.avatar);
       rooms.set(code, room);
       return sit(ws, room, player);
     }
-    if (m.t === 'join') { const room = findRoom(m.code); return sit(ws, room, G.join(room, m.name, t)); }
+    if (m.t === 'join') { const room = findRoom(m.code); return sit(ws, room, G.join(room, m.name, t, m.avatar)); }
     if (m.t === 'pin') {
       const room = findRoom(m.code);
       const player = G.rejoinWithPin(room, m.name, m.pin, t);
@@ -166,6 +170,12 @@ export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000, public
     const t = now();
     switch (m.t) {
       case 'minutes': return G.setMinutes(room, id, m.minutes);
+      case 'mode': return G.setMode(room, id, m.mode);
+      case 'lives': return G.setLives(room, id, m.lives);
+      case 'avatar': return G.setAvatar(room, id, m.avatar);
+      case 'own': return G.addOwn(room, id, m.text);
+      case 'own-ok': return G.allowOwn(room, id, m.id);
+      case 'own-drop': return G.dropOwn(room, id, m.id);
       case 'start': return G.start(room, id, t, rng);
       case 'claim': return G.claim(room, id, m.assignment, t);
       case 'answer': return G.answer(room, id, m.id, m.yes === true, t, rng);

@@ -66,6 +66,20 @@ npm run test:browser
 
 The first checks the rules (including 300 random matches), the missions and the server. The second plays a full match with seven phones in hidden Chrome and saves pictures in `test/shots`. If Chrome is somewhere unusual, set `CHROME` to its path.
 
+## What the host can set
+
+- **Mode:** Normal, Friendly, Spicy, Filmy, Campus or Sneaky. Each has its own missions.
+- **Lives:** 1 for a quick match, 3 for a longer one. A caught player with lives left stays in, and the hunter gets a new mission for the same person.
+- **Own missions:** anyone can write up to three in the lobby. The host allows or refuses each one.
+
+There is no live scoreboard on purpose: a score that jumps when someone is caught would show who caught them. Times and scores come at the end, and add up over the rounds.
+
+Each phone keeps its own face, past games and which tips it has shown. Nothing about them is stored on the server after the room closes.
+
+## Practice players
+
+`node test/bots.mjs https://your-address/ABCD 4` sends four bots into room ABCD.
+
 ## Online on Render
 
 `render.yaml` holds the settings (free plan, Singapore). In Render choose **New > Blueprint** and pick this repo. It is one Node server with no database.
@@ -81,6 +95,6 @@ The first checks the rules (including 300 random matches), the missions and the 
 - `src/missions.js`: all the missions. Add your own here.
 - `src/game.js`: the rules, with timings at the top.
 - `src/app.js`: web server, WebSockets, saving.
-- `public/`: what the phone shows.
+- `public/`: what the phone shows. `face.js` draws the faces, `card.js` the result picture.
 
 Fonts: Bricolage Grotesque and Kalam, both under the SIL Open Font License (see `public/fonts`).

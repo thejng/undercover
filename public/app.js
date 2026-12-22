@@ -1,6 +1,8 @@
 // The phone. It draws what the server sends and sends back taps.
 // It never works anything out about other players, because it is never told.
 
+import { faceSvg, randomFace } from '/face.js';
+
 const $ = (id) => document.getElementById(id);
 const app = $('app');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -14,6 +16,15 @@ const seat = {
   set(v) { memorySeat = v; try { localStorage.setItem(SEAT, JSON.stringify(v)); } catch { /* memory only */ } },
   clear() { memorySeat = null; try { localStorage.removeItem(SEAT); } catch { /* memory only */ } },
 };
+// Small things this phone remembers: its face, which tips it has shown, old games.
+const memory = {};
+const keep = {
+  get(k, otherwise) { try { return JSON.parse(localStorage.getItem(`undercover.${k}`)) ?? memory[k] ?? otherwise; } catch { return memory[k] ?? otherwise; } },
+  set(k, v) { memory[k] = v; try { localStorage.setItem(`undercover.${k}`, JSON.stringify(v)); } catch { /* memory only */ } },
+};
+let myFace = keep.get('face', null);
+if (!/^[0-7]{3}$/.test(myFace)) { myFace = randomFace(); keep.set('face', myFace); }
+
 const pathCode = () => location.pathname.match(/^\/([a-z]{4})$/i)?.[1].toUpperCase() ?? '';
 
 let view = null;
@@ -93,6 +104,8 @@ function receive(m) {
     alertIfNeeded(before, view);
     const urgent = (v) => `${v?.phase}|${v?.incoming?.id}|${v?.trial?.id}`;
     if (sheet.open && urgent(before) !== urgent(view)) sheet.close(); // never hide a question behind a menu
+    if (sheet.open) sheetLive?.();
+    if (view.phase === 'ended' && before?.phase !== 'ended') remember(view);
     return draw();
   }
   if (m.t === 'gone') {
@@ -108,7 +121,7 @@ function receive(m) {
     return;
   }
   if (m.t === 'error') {
-    const box = $('form-error');
+    const box = (sheet.open && sheet.querySelector('.form-error')) || $('form-error');
     if (box) {
       box.textContent = m.message;
       box.hidden = false;
@@ -162,10 +175,20 @@ const steps = `<ol class="steps">
   <li>You get one target and one small mission, like “get them to say exam”.</li>
   <li>Do it in real life, without giving it away. If it is a word mission, you can’t tell them the word.</li>
   <li>Tap Mission done. Your target confirms on their own phone.</li>
-  <li>They are out, and you take over their target. Last one in wins.</li>
+  <li>They are out, and you take over their target. With three lives, you must get them three times. Last one in wins.</li>
 </ol>`;
 
 const nameField = `<div><label for="name">Your nickname</label><input type="text" id="name" maxlength="14" autocomplete="nickname" autocapitalize="words" enterkeyhint="go" required></div>`;
+const FACE_PARTS = ['Colour', 'Face', 'Disguise'];
+const faceEditor = `<div class="face-edit"><div data-face></div><div class="parts">${FACE_PARTS.map((p, i) => `<button type="button" class="btn line" data-stay data-part="${i}">${p}</button>`).join('')}
+  <button type="button" class="btn line" data-stay data-part="all">Surprise me</button></div></div>`;
+function paintFaces() { for (const el of document.querySelectorAll('[data-face]')) el.innerHTML = faceSvg(myFace, 112); }
+function changeFace(part) {
+  if (part === 'all') { const was = myFace; while (myFace === was) myFace = randomFace(); }
+  else { const a = [...myFace]; a[part] = (Number(a[part]) + 1) % 8; myFace = a.join(''); }
+  keep.set('face', myFace);
+  paintFaces();
+}
 const formError = '<p class="form-error" id="form-error" role="alert" hidden></p>';
 const codeField = `<div><label for="code">Room code</label><input type="text" id="code" class="code" maxlength="4" value="${esc(pathCode())}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD" required></div>`;
 
@@ -174,12 +197,23 @@ const screens = {
     <p class="pitch">You have a secret target.<br>Someone in this room has you.</p>
     <div class="stack push"><button class="btn marker tall" data-go="create">Start a room</button>
     <button class="btn white tall" data-go="join">Join a room</button>
-    <button class="text-btn mid" data-do="rules">How to play</button></div>`],
+    <button class="text-btn mid" data-do="rules">How to play</button>
+    ${keep.get('games', []).length ? '<button class="text-btn mid" data-go="games">Your past games</button>' : ''}</div>`],
+  games: () => {
+    const g = keep.get('games', []);
+    const sum = (f) => g.reduce((n, x) => n + f(x), 0);
+    const day = (t) => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+    return ['', `<h1>Your past games</h1><p>Saved only on this phone.</p>
+      <div class="totals"><p><b>${g.length}</b>played</p><p><b>${sum((x) => (x.won ? 1 : 0))}</b>won</p><p><b>${sum((x) => x.kills)}</b>caught</p></div>
+      <ul class="story">${g.map((x) => `<li><span class="when">${day(x.at)}</span><strong>${x.won ? 'You won' : x.winners.length ? `${esc(andList(x.winners))} won` : 'Nobody won'}</strong>
+        <p>${esc(x.mode)}, ${x.players} players. You caught ${x.kills || 'nobody'}.</p></li>`).join('')}</ul>
+      <div class="stack push"><button class="text-btn mid" data-do="clear-games">Clear this list</button><button class="btn" data-go="home">Back</button></div>`];
+  },
   create: () => ['flood-pen', `<h1>Start a room</h1><p class="sub">You will get a code to share. You play too.</p>
-    <form class="stack" data-form="create">${nameField}${formError}<button class="btn marker tall">Start a room</button></form>
+    <form class="stack" data-form="create">${faceEditor}${nameField}${formError}<button class="btn marker tall">Start a room</button></form>
     <button class="text-btn mid push" data-go="home">Back</button>`],
   join: () => ['flood-pen', `<h1>Join a room</h1>
-    <form class="stack" data-form="join">${codeField}${nameField}${formError}<button class="btn marker tall">Join</button></form>
+    <form class="stack" data-form="join">${codeField}${nameField}${faceEditor}${formError}<button class="btn marker tall">Join</button></form>
     <button class="text-btn mid" data-go="pin">I was already in this room</button>
     <button class="text-btn mid push" data-go="home">Back</button>`],
   pin: () => ['flood-pen', `<h1>Get your seat back</h1><p class="sub">Use the nickname and PIN you had. Your PIN was shown in the lobby and in the menu.</p>
@@ -193,11 +227,28 @@ const screens = {
 const isHost = () => view.hostId === view.me.id;
 const until = (t, extra = '') => `<span class="num" data-until="${t}" ${extra}></span>`;
 
+// One small hint at the moment it helps, once per phone. Not a tour.
+const TIPS = {
+  lobby: 'New here? You will each get one secret target. Nobody may know who you have.',
+  hold: 'Your secret is inside this paper. Hide your screen, then hold the button.',
+  act: 'Now lock your phone and just chat. When you have really done your mission, come back and tap Mission done.',
+  hunted: 'Remember, someone has you too. If a friend acts strange, be careful.',
+  next: 'You took over their target. Read your new secret.',
+  life: 'Nobody will tell you who it was. Think: what were you just doing, and with whom?',
+  out: 'You still matter. You can vote when people disagree, and you see every secret at the end.',
+};
+const seen = (id) => keep.get('tips', []).includes(id);
+const learn = (id) => { if (!seen(id)) keep.set('tips', [...keep.get('tips', []), id]); };
+const tip = (id) => (seen(id) ? '' : `<div class="tip"><p>${TIPS[id]}</p><button data-do="tip" data-id="${id}" aria-label="Close this tip">Got it</button></div>`);
+
+const hearts = (n) => `<span class="hearts" aria-label="${n} ${n === 1 ? 'life' : 'lives'} left">${'<svg viewBox="0 0 20 18" aria-hidden="true"><path d="M10 17L2 9a4.6 4.6 0 0 1 8-6 4.6 4.6 0 0 1 8 6z" fill="currentColor"/></svg>'.repeat(n)}</span>`;
+const who = (p) => `${faceSvg(p.avatar, 36)}<span>${esc(p.name)}</span>`;
+
 function register(rows) { return `<ul class="register">${rows.join('')}</ul>`; }
 
 function lobby(v) {
   const need = v.limits.min - v.players.length;
-  const rows = v.players.map((p) => `<li><span>${esc(p.name)}</span>${
+  const rows = v.players.map((p) => `<li>${who(p)}${
     p.id === v.me.id ? `<span class="tag">you${p.id === v.hostId ? ', host' : ''}</span>`
       : isHost() ? `<button class="text-btn kick" data-do="remove" data-id="${p.id}" data-name="${esc(p.name)}">Remove</button>`
         : `<span class="tag">${p.id === v.hostId ? 'host' : p.online ? '' : 'phone away'}</span>`}</li>`);
@@ -205,21 +256,31 @@ function lobby(v) {
   return ['', `<div class="ticket"><div><p>Room code</p><p class="big-code">${v.code}</p></div><img src="/qr/${v.code}.svg" alt="QR code to join this room">
       <p class="url">${esc(v.joinUrl.replace(/^https?:\/\//, ''))}</p></div>
     <button class="btn line" data-do="invite">Share the link</button>
-    <section class="panel"><h2>${isHost() ? 'How many minutes?' : `The match is ${v.minutes} minutes`}</h2>${isHost() ? `<div class="times">${times}</div>` : ''}</section>
+    ${tip('lobby')}
+    ${isHost() ? `<section class="panel set"><button class="pick" data-do="modes"><span><small>Mode</small><b>${esc(v.modeName)}</b></span><span class="change">Change</span></button>
+      <div><h3>Minutes</h3><div class="times">${times}</div></div>
+      <div><h3>Lives each</h3><div class="times two">${[1, 3].map((n) => `<button data-do="lives" data-n="${n}" aria-pressed="${v.lives === n}">${n === 1 ? '1, quick' : '3, longer'}</button>`).join('')}</div></div></section>`
+    : `<section class="panel"><h2>${esc(v.modeName)} mode</h2><p>${esc(v.modes.find((m) => m.id === v.mode).about)}</p><p>${v.minutes} minutes, ${v.lives === 1 ? '1 life' : `${v.lives} lives`} each.</p></section>`}
     ${isHost()
     ? `<button class="btn tall" data-do="start" ${need > 0 ? 'disabled' : ''}>${need > 0 ? `Waiting for ${need} more` : `Start with ${v.players.length} players`}</button>`
     : '<p class="pitch" role="status">Waiting for the host to start</p>'}
+    <button class="btn line" data-do="own">${isHost() && toCheck(v) ? `Check ${toCheck(v)} new ${toCheck(v) === 1 ? 'mission' : 'missions'}` : `Write your own mission${v.ownReady ? ` (${v.ownReady} in)` : ''}`}</button>
     <section class="panel"><h2>${v.players.length} ${v.players.length === 1 ? 'player' : 'players'}</h2>${register(rows)}</section>
+    ${night(v)}
+    <button class="text-btn mid" data-do="face">Change your face</button>
     <p>Your PIN is <b class="num">${v.me.pin}</b>. You need it only if you change phones.</p>
     <div class="stack"><button class="text-btn mid" data-do="rules">How to play</button><button class="text-btn mid" data-do="leave">Leave the room</button></div>`];
 }
+
+const toCheck = (v) => v.own.filter((m) => !m.ok).length;
+const night = (v) => (v.night?.length ? `<section class="panel"><h2>Tonight so far</h2>${register(v.night.map((n) => `<li>${who(n)}<span class="tag">${n.wins} won, ${n.kills} caught</span></li>`))}</section>` : '');
 
 function roll(v) {
   const order = { in: 0, out: 1, left: 2 };
   const people = v.players.filter((p) => p.status !== 'waiting').sort((a, b) => order[a.status] - order[b.status]);
   return `<section class="panel"><h2>Who is still in</h2>${register(people.map((p) => (p.status === 'in'
-    ? `<li><span>${esc(p.name)}</span>${p.id === v.me.id ? '<span class="tag">you</span>' : ''}</li>`
-    : `<li class="gone"><s>${esc(p.name)}</s><span class="tag">${p.status === 'out' ? 'caught' : 'left'}</span></li>`)))}</section>`;
+    ? `<li>${who(p)}<span class="tag">${p.id === v.me.id ? 'you' : ''} ${v.lives > 1 ? hearts(p.lives) : ''}</span></li>`
+    : `<li class="gone">${faceSvg(p.avatar, 36)}<s>${esc(p.name)}</s><span class="tag">${p.status === 'out' ? 'caught' : 'left'}</span></li>`)))}</section>`;
 }
 
 function topBar(v) {
@@ -253,12 +314,16 @@ function playing(v) {
   if (v.me.status === 'out') {
     return ['', `${topBar(v)}${note(v)}<h1>${esc(v.gotBy.name)} got you</h1>
       <p class="slip"><small>Their mission was:</small>${esc(v.gotBy.mission)}</p>
-      <p>Don’t tell anyone who it was. Keep your phone near: you may be asked to judge a claim.</p>${roll(v)}`];
+      <p>Don’t tell anyone who it was. Keep your phone near: you may be asked to judge a claim.</p>${tip('out')}${roll(v)}`];
   }
 
   const trialCard = v.onTrial ? `<div class="claiming" role="status"><h2>The group is voting on you</h2>
     <p>${v.onTrial.noAnswer ? 'You did not answer in time.' : 'You said it never happened.'} ${until(v.onTrial.deadline)} left.</p>
     <button class="btn line" data-do="yes" data-id="${v.onTrial.id}">OK, they did get me</button></div>` : '';
+  const unread = keep.get('read', '') !== secretKey(v);
+  const hint = v.lives > v.me.lives && !seen('life') ? tip('life')
+    : unread ? (!v.me.kills ? tip('hold') : v.lives === 1 ? tip('next') : '')
+      : v.myClaim || v.final ? '' : (tip('act') || tip('hunted'));
   let action;
   if (v.myClaim) {
     const c = v.myClaim;
@@ -275,34 +340,53 @@ function playing(v) {
   }
   // The secret itself is not in the page until the button is held down.
   return ['', `${topBar(v)}${note(v)}
+    ${hint}
     <div class="chit-space" id="chit">${shutChit(v)}</div>
     <button class="btn hold" id="hold">Hold to read</button>
     ${trialCard}${action}${roll(v)}`];
 }
+const secretKey = (v) => `${v.code}|${v.round}|${v.secret?.assignment}`;
 const shutChit = (v) => `<div class="chit shut"><b>Only for ${esc(v.me.name)}</b></div>`;
-const openChit = (s) => `<div class="chit open" id="secret"><small>Your target</small><span class="who">${esc(s.target)}</span><small>Your mission</small>${esc(s.mission)}</div>`;
+const openChit = (s) => `<div class="chit open" id="secret">${faceSvg(s.avatar, 52)}<small>Your target</small><span class="who">${esc(s.target)}</span><small>Your mission</small>${esc(s.mission)}</div>`;
 
 const mins = (ms) => { const m = Math.floor(ms / 60000); return m < 1 ? 'first minute' : `${m} min in`; };
 const andList = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`);
 
+function headline(r) {
+  const top = Math.max(0, ...r.scores.map((s) => s.kills));
+  return [
+    r.winners.length ? `${andList(r.winners)} ${r.winners.length > 1 ? 'win' : 'wins'}` : 'Nobody wins',
+    !r.winners.length ? 'The match ended and nobody was caught.'
+      : r.reason === 'last' ? 'Last one still undercover.'
+        : `Made the most catches: ${top}${r.winners.length > 1 ? ' each' : ''}.`,
+  ];
+}
+// Past games live only on this phone.
+function remember(v) {
+  const r = v.recap;
+  const games = keep.get('games', []);
+  const me = r.scores.find((s) => s.id === v.me.id);
+  if (!me || games.some((g) => g.key === r.key)) return;
+  keep.set('games', [{ key: r.key, at: Date.now(), mode: v.modeName, winners: r.winners, won: r.winnerIds.includes(me.id), kills: me.kills, players: r.scores.length }, ...games].slice(0, 50));
+}
+const clockText = (ms) => { const s = Math.max(1, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${two(s % 60)}`; };
+
 function ended(v) {
   const r = v.recap;
-  const title = r.winners.length ? `${andList(r.winners)} ${r.winners.length > 1 ? 'win' : 'wins'}` : 'Nobody wins';
-  const top = Math.max(0, ...r.scores.map((s) => s.kills));
-  const why = !r.winners.length ? 'The match ended and nobody was caught.'
-    : r.reason === 'last' ? 'Last one still undercover.'
-      : `Caught the most people: ${top}${r.winners.length > 1 ? ' each' : ''}.`;
+  const [title, why] = headline(r);
   const story = r.story.map((e) => {
     const when = `<span class="when">${mins(e.after)}</span>`;
     if (e.type === 'left') return `<li class="plain">${when}${esc(e.target)} left the game.</li>`;
     if (e.type === 'saved') return `<li>${when}<strong>${esc(e.target)} got away</strong><p class="how">${esc(e.mission)}</p><p class="sub">${esc(e.hunter)} claimed it. The group said no.</p></li>`;
-    return `<li>${when}<strong>${esc(e.hunter)} got ${esc(e.target)}</strong><p class="how">${esc(e.mission)}</p>${e.byVote ? '<p class="sub">Settled by a group vote.</p>' : ''}</li>`;
+    return `<li>${when}<strong>${esc(e.hunter)} got ${esc(e.target)}</strong><p class="how">${esc(e.mission)}</p>${e.type === 'hit' ? `<p class="sub">${e.lives} ${e.lives === 1 ? 'life' : 'lives'} left.</p>` : ''}${e.byVote ? '<p class="sub">Settled by a group vote.</p>' : ''}</li>`;
   }).join('');
-  return ['', `<header><p><b>The secrets are out</b></p><h1 class="winner">${esc(title)}</h1><p>${why}</p></header>
+  return ['', `<header><p><b>The secrets are out</b></p><div class="winners">${r.winnerIds.map((id) => r.scores.find((s) => s.id === id)).filter(Boolean).map((s) => faceSvg(s.avatar, 84)).join('')}</div><h1 class="winner">${esc(title)}</h1><p>${why}</p></header>
+    <button class="btn marker" data-do="card">Get the result picture</button>
     ${r.awards.length ? `<section class="block awards">${r.awards.map((a) => `<div><h3>${esc(a.title)}</h3><strong>${esc(a.who)}</strong><p>${esc(a.why)}</p></div>`).join('')}</section>` : ''}
     ${story ? `<section class="block"><h2>Who got whom</h2><ol class="story">${story}</ol></section>` : ''}
     ${r.unfinished.length ? `<section class="block"><h2>Still hunting at the end</h2><ul class="story">${r.unfinished.map((u) => `<li><strong>${esc(u.hunter)} was after ${esc(u.target)}</strong><p class="how">${esc(u.mission)}</p></li>`).join('')}</ul></section>` : ''}
-    <section class="panel"><h2>Scores</h2>${register(r.scores.map((s) => `<li><span>${esc(s.name)}</span><span class="tag">${s.kills} caught</span></li>`))}</section>
+    <section class="panel"><h2>Scores</h2>${register(r.scores.map((s) => `<li>${who(s)}<span class="tag">${s.kills} caught${s.fastest ? `<br>fastest ${clockText(s.fastest)}` : ''}</span></li>`))}</section>
+    ${night(v)}
     <div class="stack">${isHost() ? '<button class="btn tall" data-do="again">Play again</button>' : '<p class="pitch">The host can start another round</p>'}
     <button class="btn line" data-do="share-story">Share the story</button>
     <button class="text-btn mid" data-do="leave">Leave the room</button></div>`];
@@ -322,6 +406,7 @@ function draw() {
     const focus = document.activeElement?.id;
     app.innerHTML = html;
     lastHtml = html;
+    paintFaces();
     if (focus && $(focus)) $(focus).focus({ preventScroll: true });
   }
   const q = view?.incoming?.id ?? view?.trial?.id ?? '';
@@ -356,6 +441,11 @@ function hold() {
   if (holding || !view?.secret) return;
   holding = true;
   $('chit').innerHTML = openChit(view.secret);
+  if (keep.get('read', '') !== secretKey(view)) {
+    learn(view.me.kills ? 'next' : 'hold');
+    keep.set('read', secretKey(view));
+    drawWaiting = true; // the next tip, once they let go
+  }
   $('hold').dataset.on = '';
   $('hold').textContent = 'Let go to hide';
 }
@@ -386,13 +476,20 @@ sheet.addEventListener('click', (e) => {
   if (e.target === sheet) return sheet.close();
   const b = e.target.closest('button');
   if (!b) return;
-  sheet.close();
+  if (b.dataset.part) return changeFace(b.dataset.part);
+  if (b.type === 'submit' && b.form) return;
+  if (!('stay' in b.dataset)) sheet.close();
   sheetAction?.(b);
 });
+sheet.addEventListener('close', () => { sheetLive = null; });
 let sheetAction = null;
-function openSheet(html, onPick) {
+let sheetLive = null; // redraws the changing part of an open sheet
+function openSheet(html, onPick, live = null) {
   sheetAction = onPick;
   sheet.innerHTML = html;
+  sheetLive = live;
+  live?.();
+  paintFaces();
   if (!sheet.open) sheet.showModal();
 }
 function ask(title, body, yes, onYes, style = '') {
@@ -425,9 +522,42 @@ function storyText(r) {
 const actions = {
   rules: () => openSheet(`<h2>How to play</h2><div class="stack">${steps}
     <p>If you say a claim never happened, the group votes. If the vote is tied, the host decides.</p>
-    <p>If time runs out, whoever caught the most people wins.</p>
+    <p>If time runs out, whoever made the most catches wins.</p>
     <p><b>Play fair:</b> don’t touch anyone, don’t take their things, and stop if someone says stop.</p>
-    <button class="btn">Got it</button></div>`),
+    <button class="btn">Got it</button><button class="text-btn mid" data-again>Show the tips again</button></div>`, (b) => {
+    if ('again' in b.dataset) { keep.set('tips', []); draw(); toast('Tips are back on.'); }
+  }),
+  tip: (b) => { learn(b.dataset.id); draw(); },
+  modes: () => openSheet(`<h2>Pick a mode</h2><div class="stack">${view.modes.map((m) => `<button class="mode" data-mode="${m.id}" aria-pressed="${view.mode === m.id}"><b>${esc(m.name)}</b>${esc(m.about)}</button>`).join('')}</div>`,
+    (b) => send({ t: 'mode', mode: b.dataset.mode })),
+  lives: (b) => send({ t: 'lives', lives: Number(b.dataset.n) }),
+  face: () => openSheet(`<h2>Your face</h2>${faceEditor}<div class="stack"><button class="btn">Use this face</button></div>`, () => send({ t: 'avatar', avatar: myFace })),
+  own: () => openSheet(`<h2>Your own missions</h2><p>${isHost() ? 'Check what people add. Say no to anything unkind.' : 'The host checks it first. Keep it kind: no touching, nothing embarrassing.'}</p>
+    <form class="stack own-form" data-form="own"><label for="own">Get them to…</label><input type="text" id="own" maxlength="${view.limits.own}" autocomplete="off" enterkeyhint="done" placeholder="say our group’s name">
+    ${formError.replace('form-error" id="form-error"', 'form-error"')}<button class="btn">Add it</button></form><ul class="own-list" id="own-list"></ul><div class="stack"><button class="btn line">Close</button></div>`,
+  (b) => { if (b.dataset.own) send({ t: b.dataset.own, id: b.dataset.id }); },
+  () => {
+    if (view.phase !== 'lobby') return sheet.close();
+    const mine = view.own.filter((m) => m.mine).length;
+    if (mine > ownCount) $('own').value = '';
+    ownCount = mine;
+    $('own-list').innerHTML = [...view.own].sort((a, b) => a.ok - b.ok).map((m) => `<li><p class="how">${esc(m.text)}</p><p class="sub">${m.mine ? 'By you' : `By ${esc(m.by)}`}${m.ok ? '' : isHost() ? '' : ', waiting for the host'}</p>
+      <div>${isHost() && !m.ok ? `<button type="button" class="btn marker" data-stay data-own="own-ok" data-id="${m.id}">Allow</button>` : ''}<button type="button" class="btn line" data-stay data-own="own-drop" data-id="${m.id}">${isHost() && !m.mine && !m.ok ? 'No' : 'Delete'}</button></div></li>`).join('');
+  }),
+  card: async () => {
+    try {
+      const { resultCard } = await import('/card.js');
+      const canvas = await resultCard(view.recap, view.modeName, ...headline(view.recap));
+      const url = canvas.toDataURL('image/png');
+      const blob = await new Promise((r) => { canvas.toBlob(r, 'image/png'); });
+      const file = new File([blob], 'undercover.png', { type: 'image/png' });
+      const can = navigator.canShare?.({ files: [file] });
+      openSheet(`<h2>Your result picture</h2><img class="card" src="${url}" alt="Result of the match"><div class="stack">
+        ${can ? '<button class="btn marker" data-stay data-send>Share it</button>' : ''}<a class="btn line" href="${url}" download="undercover.png">Save it</a><button class="btn">Close</button></div>`,
+      (b) => { if ('send' in b.dataset) navigator.share({ files: [file] }).catch(() => {}); });
+    } catch { toast('The picture could not be made. Try Share the story.'); }
+  },
+  'clear-games': () => ask('Clear your past games?', 'This cannot be undone.', 'Clear them', () => { keep.set('games', []); screen = 'home'; draw(); }, 'red'),
   forget: () => { seat.clear(); screen = 'home'; history.replaceState(null, '', '/'); draw(); },
   invite: () => share(`Play Undercover with us. Room code ${view.code}.`, view.joinUrl),
   minutes: (b) => send({ t: 'minutes', minutes: Number(b.dataset.m) }),
@@ -442,12 +572,12 @@ const actions = {
     ask('Change your mission?', `You keep the same target. You can do this ${view.me.swaps === 1 ? 'one more time' : `${view.me.swaps} more times`} in this match.`, 'Change it', () => send({ t: 'swap', assignment }));
   },
   withdraw: (b) => ask('Take your claim back?', 'You will get a new mission for the same target.', 'Take it back', () => send({ t: 'withdraw', id: b.dataset.id })),
-  yes: (b) => ask('You will be out', 'Only say yes if it really happened.', 'Yes, I’m out', () => send({ t: 'answer', id: b.dataset.id, yes: true }), 'red'),
+  yes: (b) => ask(view.me.lives > 1 ? 'You will lose a life' : 'You will be out', 'Only say yes if it really happened.', view.me.lives > 1 ? 'Yes, take a life' : 'Yes, I’m out', () => send({ t: 'answer', id: b.dataset.id, yes: true }), 'red'),
   no: (b) => send({ t: 'answer', id: b.dataset.id, yes: false }),
   vote: (b) => send({ t: 'vote', id: b.dataset.id, choice: b.dataset.c }),
   remove: (b) => ask(`Remove ${b.dataset.name}?`, view.phase === 'playing' ? 'They leave this match for good, and whoever was hunting them gets a new target.' : 'They can join again with the code.', 'Remove', () => send({ t: 'remove', id: b.dataset.id }), 'red'),
   leave: () => ask('Leave the room?', view.phase === 'playing' ? 'You can’t come back into this match. If you only want to lock your phone, that’s fine: your seat is kept.' : 'You can join again with the code.', 'Leave', () => send({ t: 'leave' }), 'red'),
-  end: () => ask('End the match now?', 'It ends for everyone. Whoever has caught the most people wins.', 'End the match', () => send({ t: 'end' }), 'red'),
+  end: () => ask('End the match now?', 'It ends for everyone. Whoever has made the most catches wins.', 'End the match', () => send({ t: 'end' }), 'red'),
   again: () => send({ t: 'again' }),
   'share-story': () => share(storyText(view.recap)),
   menu: () => openSheet(`<h2>Menu</h2><div class="facts"><span>Room code<b>${view.code}</b></span><span>Your PIN<b>${view.me.pin}</b></span></div>
@@ -457,11 +587,13 @@ const actions = {
   'pick-remove': () => openSheet(`<h2>Remove who?</h2><p>For someone who has gone home.</p><div class="stack">${view.players.filter((p) => p.id !== view.me.id && ['in', 'out'].includes(p.status))
     .map((p) => `<button class="btn line" data-do="remove" data-id="${p.id}" data-name="${esc(p.name)}">${esc(p.name)}</button>`).join('')}<button class="btn">Back to the game</button></div>`, run),
 };
-function run(b) { if (view || ['rules', 'forget'].includes(b.dataset.do)) actions[b.dataset.do]?.(b); }
+let ownCount = 0;
+function run(b) { if (view || ['rules', 'forget', 'clear-games'].includes(b.dataset.do)) actions[b.dataset.do]?.(b); }
 
 app.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
+  if (b.dataset.part) return changeFace(b.dataset.part);
   if (b.dataset.go) { screen = b.dataset.go; draw(); app.querySelector('input')?.focus(); return; }
   // A question can appear under a thumb that was about to tap something else.
   if (['yes', 'no', 'vote'].includes(b.dataset.do) && Date.now() - questionAt < 700) return;
@@ -471,7 +603,12 @@ app.addEventListener('submit', (e) => {
   e.preventDefault();
   $('form-error').hidden = true;
   const val = (id) => $(id)?.value.trim();
-  send({ t: e.target.dataset.form, name: val('name'), code: val('code')?.toUpperCase(), pin: val('pin') });
+  send({ t: e.target.dataset.form, name: val('name'), code: val('code')?.toUpperCase(), pin: val('pin'), avatar: myFace });
+});
+sheet.addEventListener('submit', (e) => {
+  e.preventDefault();
+  sheet.querySelector('.form-error').hidden = true;
+  send({ t: 'own', text: $('own').value });
 });
 
 // ---------- begin ----------

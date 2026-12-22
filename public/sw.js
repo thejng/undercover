@@ -1,6 +1,6 @@
 // Lets the app open quickly and be installed. The game itself always needs the server.
-const CACHE = 'undercover-1';
-const SHELL = ['/', '/app.js', '/style.css', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/fonts/bricolage.woff2', '/fonts/kalam-700.woff2'];
+const CACHE = 'undercover-2';
+const SHELL = ['/', '/app.js', '/face.js', '/card.js', '/style.css', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/fonts/bricolage.woff2', '/fonts/kalam-700.woff2'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

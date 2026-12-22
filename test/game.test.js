@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as G from '../src/game.js';
+import { MISSIONS, MODES } from '../src/missions.js';
 
 const T0 = 1_800_000_000_000;
 const MIN = 60_000;
@@ -16,8 +17,9 @@ function lobby(n) {
   for (const id of ids) G.setOnline(room, id, true, T0);
   return { room, ids };
 }
-function match(n, seed = 1) {
+function match(n, seed = 1, setup = () => {}) {
   const { room, ids } = lobby(n);
+  setup(room, ids);
   const rng = seeded(seed);
   G.start(room, ids[0], T0, rng);
   // Players in the order they hunt each other: loop[0] hunts loop[1], and so on.
@@ -393,6 +395,117 @@ test('a saved room carries on after a restart', () => {
   checkLoop(back);
 });
 
+test('the mode decides the missions, and only the host picks it', () => {
+  for (const { id } of MODES) {
+    const { room, ids, p } = match(5, 3, (r, i) => G.setMode(r, i[0], id));
+    for (const x of ids) assert.equal(MISSIONS.find((m) => m.id === p(x).missionId).mode, id);
+  }
+  const { room, ids } = lobby(3);
+  assert.throws(() => G.setMode(room, ids[1], 'spicy'), code('host'));
+  assert.throws(() => G.setMode(room, ids[0], 'constructor'), code('mode'));
+  assert.throws(() => G.setLives(room, ids[0], 99), code('lives'));
+  // The biggest group nearly uses a small mode up.
+  const big = match(40, 5, (r) => { r.mode = 'spicy'; });
+  for (const x of big.loop) for (let i = 0; i < 2; i++) G.swapMission(big.room, x, big.p(x).assignment, big.rng);
+  checkLoop(big.room);
+});
+
+test('three lives: a catch costs one, the target stays the same, the hunter stays secret', () => {
+  const { room, loop, p } = match(4, 1, (r, i) => G.setLives(r, i[0], 3));
+  const [a, b, c] = loop;
+  let now = T0 + MIN;
+  for (const left of [2, 1]) {
+    const was = p(a).missionId;
+    get(room, a, now);
+    assert.equal(p(b).status, 'in');
+    assert.equal(p(b).lives, left);
+    assert.equal(p(a).targetId, b);
+    assert.notEqual(p(a).missionId, was);
+    const json = JSON.stringify(G.viewFor(room, b, now));
+    assert.ok(!json.includes('gotBy') && !json.includes('hunter'));
+    assert.ok(!p(b).notice.text.includes(p(a).name));
+    assert.throws(() => doClaim(room, a, now + 1000), code('cooldown'));
+    now += MIN;
+    checkLoop(room);
+  }
+  get(room, a, now);
+  assert.equal(p(b).status, 'out');
+  assert.equal(p(a).targetId, c);
+  assert.equal(p(a).kills, 3);
+  G.endEarly(room, room.hostId, now);
+  const { recap } = G.viewFor(room, a, now);
+  assert.deepEqual(recap.story.map((s) => s.type), ['hit', 'hit', 'out']);
+  assert.equal(recap.scores[0].fastest, MIN);
+});
+
+test('three lives: the last pair claiming each other goes on after the first is settled', () => {
+  const { room, loop, p } = match(3, 1, (r) => { r.lives = 3; });
+  const [a, b, c] = loop;
+  G.leave(room, c, T0);
+  const first = doClaim(room, a);
+  const second = doClaim(room, b);
+  G.answer(room, b, first.id, true, T0 + MIN);
+  assert.equal(p(b).lives, 2);
+  assert.equal(G.viewFor(room, a, T0).incoming.id, second.id);
+  G.answer(room, a, second.id, true, T0 + MIN);
+  assert.equal(p(a).lives, 2);
+  G.tick(room, room.endsAt);
+  assert.equal(room.result.winnerIds.length, 2);
+});
+
+test('missions written by players: the host checks them, then they are used', () => {
+  const { room, ids } = lobby(4);
+  G.addOwn(room, ids[1], '  Get them to say <b>“bhai”</b>. ');
+  const mine = room.own[0];
+  assert.match(mine.text, /^Get them to say .*”.*\.$/);
+  assert.ok(!/[<>]/.test(mine.text));
+  assert.equal(mine.ok, false);
+  assert.equal(G.viewFor(room, ids[0], T0).own.length, 1);
+  assert.equal(G.viewFor(room, ids[1], T0).own.length, 1);
+  assert.equal(G.viewFor(room, ids[2], T0).own.length, 0, 'a surprise for the others');
+  assert.throws(() => G.allowOwn(room, ids[1], mine.id), code('host'));
+  assert.throws(() => G.dropOwn(room, ids[2], mine.id), code('host'));
+  assert.throws(() => G.addOwn(room, ids[1], 'x'.repeat(61)), code('own'));
+  assert.throws(() => G.addOwn(room, ids[1], ' . '), code('own'));
+  G.allowOwn(room, ids[0], mine.id);
+  G.addOwn(room, ids[1], 'sing the college song');
+  G.addOwn(room, ids[1], 'say pakka');
+  assert.throws(() => G.addOwn(room, ids[1], 'say one more'), code('own'));
+  let used = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const copy = structuredClone(room);
+    G.start(copy, ids[0], T0, seeded(seed));
+    const held = Object.values(copy.players).map((p) => p.missionId);
+    assert.ok(!held.includes(room.own[1].id), 'not allowed yet, so never used');
+    if (held.includes(mine.id)) used++;
+    for (const id of ids) assert.ok(G.viewFor(copy, id, T0).secret.mission);
+  }
+  assert.ok(used > 15);
+});
+
+test('scores add up over the rounds', () => {
+  const { room, loop } = match(3);
+  get(room, loop[0]);
+  get(room, loop[0], T0 + 2 * MIN);
+  G.playAgain(room, room.hostId);
+  const { night } = G.viewFor(room, loop[1], T0);
+  assert.deepEqual([night[0].wins, night[0].kills, night[0].rounds], [1, 2, 1]);
+  G.start(room, room.hostId, T0);
+  assert.equal(G.viewFor(room, loop[1], T0).night, undefined, 'no scores during a match');
+});
+
+test('a face is always valid, and a room from the old version still opens', () => {
+  const { room, ids, p } = match(3);
+  for (const x of ids) assert.match(p(x).avatar, /^[0-7]{3}$/);
+  assert.match(G.join(lobby(1).room, 'X', T0, '"><script>').avatar, /^[0-7]{3}$/);
+  assert.equal(G.join(lobby(1).room, 'X', T0, '123').avatar, '123');
+  for (const k of ['mode', 'lives', 'own', 'night']) delete room[k];
+  for (const x of ids) { delete p(x).avatar; delete p(x).lives; }
+  G.wake(room, T0);
+  assert.ok(G.viewFor(room, ids[0], T0).secret.mission);
+  get(room, ids[0]);
+});
+
 // The most important rule of all.
 function assertNoLeak(room, now) {
   for (const me of Object.values(room.players).filter((p) => p.status !== 'left')) {
@@ -417,7 +530,7 @@ function assertNoLeak(room, now) {
     assert.ok(!/hunterId|targetId|missionId|"votes"/.test(json), 'internal field leaked');
     if (view.trial) assert.deepEqual(Object.keys(view.trial).sort(), ['deadline', 'id', 'mission', 'noAnswer', 'target']);
     if (view.incoming) assert.deepEqual(Object.keys(view.incoming).sort(), ['deadline', 'id', 'mission']);
-    for (const pl of view.players) assert.deepEqual(Object.keys(pl).sort(), ['id', 'name', 'online', 'status']);
+    for (const pl of view.players) assert.deepEqual(Object.keys(pl).sort(), ['avatar', 'id', 'lives', 'name', 'online', 'status']);
     for (const f of view.feed) assert.deepEqual(Object.keys(f).sort(), ['at', 'name', 'type']);
   }
 }
@@ -426,7 +539,12 @@ test('300 random matches: the loop holds, secrets stay secret, every match ends'
   for (let seed = 1; seed <= 300; seed++) {
     const rng = seeded(seed * 7919);
     const n = 3 + rng(10);
-    const { room } = match(n, seed);
+    const { room } = match(n, seed, (r, ids) => {
+      r.mode = MODES[seed % MODES.length].id;
+      r.lives = seed % 2 ? 1 : 3;
+      if (seed % 3 === 0) for (const id of ids) G.addOwn(r, id, `say word number ${id}`);
+      for (const m of r.own) m.ok = true;
+    });
     let now = T0;
     for (let step = 0; step < 3000 && room.phase === 'playing'; step++) {
       now += rng(40_000);
