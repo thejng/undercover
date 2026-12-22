@@ -3,7 +3,7 @@ import { createApp, lanAddress } from './src/app.js';
 
 const port = Number(process.env.PORT) || 3000;
 const dataFile = process.env.DATA_FILE || fileURLToPath(new URL('./data/rooms.json', import.meta.url));
-const app = createApp({ dataFile });
+const app = createApp({ dataFile, publicUrl: process.env.RENDER_EXTERNAL_URL });
 
 try {
   await app.listen(port);

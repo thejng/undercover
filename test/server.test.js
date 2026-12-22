@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { WebSocket } from 'ws';
@@ -126,6 +127,25 @@ test('a damaged save file does not stop the server', async () => {
   assert.equal(app.rooms.size, 0);
   assert.ok(fs.existsSync(`${dataFile}.bad`));
   await app.close();
+});
+
+test('keeps a free host awake during a match, and only then', async (t) => {
+  let visits = 0;
+  const outside = http.createServer((req, res) => { if (req.url === '/healthz') visits++; res.end('ok'); });
+  await new Promise((ok) => outside.listen(0, '127.0.0.1', ok));
+  const app = createApp({ dataFile: tmp(), publicUrl: `http://127.0.0.1:${outside.address().port}`, awakeMs: 30 });
+  t.after(async () => { await app.close(); outside.closeAllConnections(); outside.close(); });
+  const phones = await table(await app.listen(0, '127.0.0.1'), ['Aman', 'Riya', 'Kabir']);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(visits, 0, 'lobby: may sleep');
+  phones[0].send({ t: 'start' });
+  await until(() => visits > 1, 'visits during the match');
+  phones[0].send({ t: 'end' });
+  await until(() => phones[0].view.phase === 'ended', 'match ended');
+  await new Promise((r) => setTimeout(r, 60));
+  const before = visits;
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(visits, before, 'after the match: may sleep');
 });
 
 test('the real server survives being killed without warning', async (t) => {

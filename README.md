@@ -66,12 +66,14 @@ npm run test:browser
 
 The first checks the rules (including 300 random matches), the missions and the server. The second plays a full match with seven phones in hidden Chrome and saves pictures in `test/shots`. If Chrome is somewhere unusual, set `CHROME` to its path.
 
-## Putting it online later
+## Online on Render
 
-It is one Node server with no database. On a host such as Render: build command `npm install`, start command `npm start`. It uses the host's `PORT` by itself.
+`render.yaml` holds the settings (free plan, Singapore). In Render choose **New > Blueprint** and pick this repo. It is one Node server with no database.
 
-- **Installing it as an app** needs `https`, so that works once it is online. Over home Wi-Fi it is a normal web page.
-- **Saved matches** are kept in `data/rooms.json` (change with `DATA_FILE`). Free hosts often wipe files when they restart or go to sleep, so a match could be lost there. For safe restarts online, use a host with a disk.
+- **First visit can take about a minute.** The free plan sleeps after 15 quiet minutes. While a match is running the server visits its own address so it stays awake.
+- **Restarts lose matches.** The free plan has no disk, so a restart or a new push wipes rooms. Don't push during a match.
+- **Installing it as an app** needs `https`, which Render gives.
+- On another host: build `npm install`, start `npm start`. Matches are saved in `data/rooms.json` (change with `DATA_FILE`).
 - Run only one copy of the server, because rooms live in its memory.
 
 ## Files

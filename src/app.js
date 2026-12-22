@@ -31,7 +31,7 @@ export function lanAddress() {
 
 const isLocalHost = (h) => /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(h);
 
-export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000 } = {}) {
+export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000, publicUrl = null, awakeMs = 5 * 60_000 } = {}) {
   const store = openStore(dataFile);
   const rooms = store.load();
   const sockets = new Map(); // room code -> Map(player id -> Set of sockets)
@@ -231,6 +231,13 @@ export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000 } = {})
     }
   }, 20_000);
 
+  // Free hosts sleep after some quiet minutes and wipe their files. Phones are mostly locked
+  // during a match, so while one is running the server visits its own public address.
+  const awake = publicUrl && setInterval(() => {
+    if (![...rooms.values()].some((r) => r.phase === 'playing')) return;
+    fetch(`${publicUrl}/healthz`, { signal: AbortSignal.timeout(30_000) }).then((r) => r.text()).catch((e) => console.error('Keep-awake visit failed:', e.message));
+  }, awakeMs);
+
   return {
     server, rooms,
     listen: (port, host = '0.0.0.0') => new Promise((ok, no) => {
@@ -240,6 +247,7 @@ export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000 } = {})
     close: () => new Promise((ok) => {
       clearInterval(clock);
       clearInterval(heartbeat);
+      if (awake) clearInterval(awake);
       store.save(rooms);
       store.flush();
       for (const ws of wss.clients) { ws.removeAllListeners('close'); ws.terminate(); }
