@@ -11,6 +11,9 @@ import * as G from './game.js';
 import { openStore } from './store.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
+// Changes whenever a page file changes, so an open phone knows that it is out of date.
+const VERSION = ['app.js', 'face.js', 'card.js', 'style.css', 'index.html']
+  .reduce((h, f) => h.update(fs.readFileSync(path.join(PUBLIC, f))), createHash('sha1')).digest('hex').slice(0, 10);
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
@@ -62,14 +65,14 @@ export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000, public
     try { url = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { return send(400, 'text/plain', 'Bad address'); }
 
     if (url === '/healthz') return send(200, 'text/plain', 'ok');
-    const qr = url.match(/^\/qr\/([A-Z]{4})\.svg$/);
+    const qr = url.match(/^\/qr\/(\d{5})\.svg$/);
     if (qr) {
       const code = qrcode(0, 'M');
       code.addData(`${baseUrl(req)}/${qr[1]}`);
       code.make();
       return send(200, TYPES['.svg'], code.createSvgTag({ cellSize: 4, margin: 8, scalable: true }));
     }
-    const wanted = url === '/' || /^\/[a-z]{4}$/i.test(url) ? 'index.html' : url.slice(1);
+    const wanted = url === '/' || /^\/\d{5}$/.test(url) ? 'index.html' : url.slice(1);
     const file = path.resolve(PUBLIC, wanted);
     if (!file.startsWith(path.resolve(PUBLIC) + path.sep)) return send(404, 'text/plain', 'Not found');
     fs.readFile(file, (err, body) => {
@@ -134,7 +137,7 @@ export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000, public
 
   const findRoom = (raw) => {
     const room = rooms.get(String(raw ?? '').trim().toUpperCase());
-    if (!room) throw new G.GameError('no_room', 'No room with that code. Check the four letters.');
+    if (!room) throw new G.GameError('no_room', 'No game with that PIN. Check the five numbers.');
     return room;
   };
 
@@ -148,6 +151,7 @@ export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000, public
       rooms.set(code, room);
       return sit(ws, room, player);
     }
+    if (m.t === 'find') return say(ws, { t: 'found', code: findRoom(m.code).code });
     if (m.t === 'join') { const room = findRoom(m.code); return sit(ws, room, G.join(room, m.name, t, m.avatar)); }
     if (m.t === 'pin') {
       const room = findRoom(m.code);
@@ -194,6 +198,7 @@ export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000, public
     ws.base = baseUrl(req);
     ws.alive = true;
     ws.budget = 30;
+    say(ws, { t: 'version', v: VERSION });
     ws.on('pong', () => { ws.alive = true; });
     ws.on('error', () => {});
     ws.on('close', () => unsit(ws));
@@ -204,7 +209,7 @@ export function createApp({ dataFile, now = Date.now, rng, tickMs = 1000, public
       if (!m || typeof m !== 'object') return;
       if (m.t === 'ping') return say(ws, { t: 'pong' });
       try {
-        if (['create', 'join', 'pin', 'resume'].includes(m.t)) return enter(ws, m);
+        if (['create', 'join', 'find', 'pin', 'resume'].includes(m.t)) return enter(ws, m);
         const room = ws.seat && rooms.get(ws.seat.code);
         if (!room) return say(ws, { t: 'gone', reason: 'expired' });
         G.tick(room, now(), rng); // settle anything whose time ran out before this tap

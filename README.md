@@ -1,6 +1,6 @@
 # Undercover
 
-A real-life party game played on phones. Everyone gets one secret target and one small mission, like *get them to say the word "exam"*. Somebody else has you. It works indoors and needs no GPS, app store or login.
+A real-life party game played on phones. Everyone gets one secret target and one small mission, like *get them to say sorry to a mosquito*. Somebody else has you. It works indoors and needs no GPS, app store or login.
 
 ## Start it
 
@@ -24,8 +24,8 @@ Keep the window open while you play. Ctrl+C stops it. A match that was running c
 ## Friends on the same Wi-Fi
 
 1. Put the laptop and all the phones on the same Wi-Fi, or on one phone's hotspot.
-2. Open the address on any phone or the laptop and tap **Start a room**.
-3. Friends scan the QR code, or open the address and type the four-letter code.
+2. Open the address on any phone or the laptop and tap **Start a new game**.
+3. Friends scan the QR code, or open the address and type the five-number game PIN.
 
 **If phones can't open the page:**
 
@@ -50,7 +50,7 @@ Keep the window open while you play. Ctrl+C stops it. A match that was running c
 | What happens | What the game does |
 |---|---|
 | Phone locks, page refreshes, signal drops | Your seat is kept. Open the page again. |
-| You must switch phone or browser | Join > "I was already in this room", with your nickname and PIN (shown in the lobby and menu). |
+| You must switch phone or browser | Join > "I was already in this game", with your nickname and secret number (shown in the lobby and menu). |
 | Someone leaves | Their hunter gets their target. Nobody gets a point. |
 | Someone goes home without leaving | The host removes them from the menu. |
 | The host leaves, or their phone is away for a minute | Another player becomes host. |
@@ -68,7 +68,7 @@ The first checks the rules (including 300 random matches), the missions and the 
 
 ## What the host can set
 
-- **Mode:** Normal, Friendly, Spicy, Filmy, Campus or Sneaky. Each has its own missions.
+- **Mode:** Normal, Friendly, Spicy, Filmy, Chaos, Campus or Sneaky. Each has its own missions.
 - **Lives:** 1 for a quick match, 3 for a longer one. A caught player with lives left stays in, and the hunter gets a new mission for the same person.
 - **Own missions:** anyone can write up to three in the lobby. The host allows or refuses each one.
 
@@ -78,7 +78,7 @@ Each phone keeps its own face, past games and which tips it has shown. Nothing a
 
 ## Practice players
 
-`node test/bots.mjs https://your-address/ABCD 4` sends four bots into room ABCD.
+`node test/bots.mjs https://your-address/12345 4` sends four bots into the game with PIN 12345.
 
 ## Online on Render
 

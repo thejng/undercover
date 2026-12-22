@@ -25,7 +25,7 @@ const keep = {
 let myFace = keep.get('face', null);
 if (!/^[0-7]{3}$/.test(myFace)) { myFace = randomFace(); keep.set('face', myFace); }
 
-const pathCode = () => location.pathname.match(/^\/([a-z]{4})$/i)?.[1].toUpperCase() ?? '';
+const pathCode = () => location.pathname.match(/^\/(\d{5})$/)?.[1] ?? '';
 
 let view = null;
 let screen = pathCode() ? 'join' : 'home'; // home, create, join, pin, wait
@@ -38,6 +38,7 @@ const now = () => Date.now() + clockOffset;
 // ---------- connection ----------
 
 let ws = null;
+let pageVersion = '';
 let tries = 0;
 let retryTimer = null;
 let pongTimer = null;
@@ -86,13 +87,20 @@ addEventListener('online', () => checkConnection(2500));
 
 function send(m) {
   if (ws?.readyState === 1) ws.send(JSON.stringify(m));
-  else if (['create', 'join', 'pin'].includes(m.t)) outbox = [m];
+  else if (['create', 'join', 'find', 'pin'].includes(m.t)) outbox = [m];
   else toast('No connection. Try again in a moment.');
 }
 
 function receive(m) {
   if (m.t === 'pong') { clearTimeout(pongTimer); pongTimer = null; return; }
+  if (m.t === 'version') { // the server was updated while this page was open
+    if (pageVersion && pageVersion !== m.v) location.reload();
+    pageVersion = m.v;
+    return;
+  }
+  if (m.t === 'found') { foundPin = m.code; screen = 'join'; draw(); $('name')?.focus(); return; }
   if (m.t === 'seat') {
+    foundPin = '';
     seat.set({ code: m.code, token: m.token });
     history.replaceState(null, '', `/${m.code}`);
     return;
@@ -172,8 +180,8 @@ const mascot = `<svg class="mascot" viewBox="84 90 344 316" aria-hidden="true"><
   <path d="M136 312h240M136 348h170" stroke="#1c2bb5" stroke-width="14" stroke-linecap="round"/></g></svg>`;
 
 const steps = `<ol class="steps">
-  <li>You get one target and one small mission, like “get them to say exam”.</li>
-  <li>Do it in real life, without giving it away. If it is a word mission, you can’t tell them the word.</li>
+  <li>You get one target and one silly mission, like “get them to say sorry to a mosquito”.</li>
+  <li>Do it in real life, without giving it away. You can’t just ask them to do it for the game.</li>
   <li>Tap Mission done. Your target confirms on their own phone.</li>
   <li>They are out, and you take over their target. With three lives, you must get them three times. Last one in wins.</li>
 </ol>`;
@@ -190,13 +198,16 @@ function changeFace(part) {
   paintFaces();
 }
 const formError = '<p class="form-error" id="form-error" role="alert" hidden></p>';
-const codeField = `<div><label for="code">Room code</label><input type="text" id="code" class="code" maxlength="4" value="${esc(pathCode())}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD" required></div>`;
+const pinInput = (value = '') => `<input type="text" id="code" class="code" inputmode="numeric" pattern="[0-9]*" maxlength="5" value="${esc(value)}" autocomplete="off" placeholder="12345" aria-label="Game PIN" required>`;
+const codeField = () => `<div><label for="code">Game PIN</label>${pinInput(foundPin || pathCode())}</div>`;
+let foundPin = '';
 
 const screens = {
   home: () => ['flood-pen', `${mascot}<h1 class="wordmark">Undercover</h1>
     <p class="pitch">You have a secret target.<br>Someone in this room has you.</p>
-    <div class="stack push"><button class="btn marker tall" data-go="create">Start a room</button>
-    <button class="btn white tall" data-go="join">Join a room</button>
+    <form class="join-now" data-form="find"><label for="code">Got a game PIN?</label><div>${pinInput()}<button class="btn marker">Join</button></div>${formError}
+      <p>Or scan the host’s QR code with your camera.</p></form>
+    <div class="stack push"><button class="btn white tall" data-go="create">Start a new game</button>
     <button class="text-btn mid" data-do="rules">How to play</button>
     ${keep.get('games', []).length ? '<button class="text-btn mid" data-go="games">Your past games</button>' : ''}</div>`],
   games: () => {
@@ -209,16 +220,16 @@ const screens = {
         <p>${esc(x.mode)}, ${x.players} players. You caught ${x.kills || 'nobody'}.</p></li>`).join('')}</ul>
       <div class="stack push"><button class="text-btn mid" data-do="clear-games">Clear this list</button><button class="btn" data-go="home">Back</button></div>`];
   },
-  create: () => ['flood-pen', `<h1>Start a room</h1><p class="sub">You will get a code to share. You play too.</p>
-    <form class="stack" data-form="create">${faceEditor}${nameField}${formError}<button class="btn marker tall">Start a room</button></form>
+  create: () => ['flood-pen', `<h1>Start a new game</h1><p class="sub">You will get a PIN and a QR code to share. You play too.</p>
+    <form class="stack" data-form="create">${faceEditor}${nameField}${formError}<button class="btn marker tall">Get my game PIN</button></form>
     <button class="text-btn mid push" data-go="home">Back</button>`],
-  join: () => ['flood-pen', `<h1>Join a room</h1>
-    <form class="stack" data-form="join">${codeField}${nameField}${faceEditor}${formError}<button class="btn marker tall">Join</button></form>
-    <button class="text-btn mid" data-go="pin">I was already in this room</button>
+  join: () => ['flood-pen', `<h1>Join the game</h1>
+    <form class="stack" data-form="join">${codeField()}${nameField}${faceEditor}${formError}<button class="btn marker tall">Join</button></form>
+    <button class="text-btn mid" data-go="pin">I was already in this game</button>
     <button class="text-btn mid push" data-go="home">Back</button>`],
-  pin: () => ['flood-pen', `<h1>Get your seat back</h1><p class="sub">Use the nickname and PIN you had. Your PIN was shown in the lobby and in the menu.</p>
-    <form class="stack" data-form="pin">${codeField}${nameField}
-    <div><label for="pin">Your PIN</label><input type="text" id="pin" class="code" inputmode="numeric" maxlength="4" autocomplete="off" required></div>
+  pin: () => ['flood-pen', `<h1>Get your seat back</h1><p class="sub">Use the nickname you had, and your secret number. It was shown in the lobby and in the menu.</p>
+    <form class="stack" data-form="pin">${codeField()}${nameField}
+    <div><label for="pin">Your secret number</label><input type="text" id="pin" class="code" inputmode="numeric" maxlength="4" autocomplete="off" required></div>
     ${formError}<button class="btn marker tall">Get my seat back</button></form>
     <button class="text-btn mid push" data-go="join">Back</button>`],
   wait: () => ['flood-pen', `${mascot}<p class="pitch" role="status">Finding your seat…</p><button class="text-btn mid push" data-do="forget">Start over</button>`],
@@ -229,7 +240,7 @@ const until = (t, extra = '') => `<span class="num" data-until="${t}" ${extra}><
 
 // One small hint at the moment it helps, once per phone. Not a tour.
 const TIPS = {
-  lobby: 'New here? You will each get one secret target. Nobody may know who you have.',
+  lobby: 'New here? Everyone gets one secret target and one silly dare to pull on them. Nobody may know who you have.',
   hold: 'Your secret is inside this paper. Hide your screen, then hold the button.',
   act: 'Now lock your phone and just chat. When you have really done your mission, come back and tap Mission done.',
   hunted: 'Remember, someone has you too. If a friend acts strange, be careful.',
@@ -253,11 +264,11 @@ function lobby(v) {
       : isHost() ? `<button class="text-btn kick" data-do="remove" data-id="${p.id}" data-name="${esc(p.name)}">Remove</button>`
         : `<span class="tag">${p.id === v.hostId ? 'host' : p.online ? '' : 'phone away'}</span>`}</li>`);
   const times = [20, 30, 40, 60].map((m) => `<button type="button" data-do="minutes" data-m="${m}" aria-pressed="${v.minutes === m}">${m}</button>`).join('');
-  return ['', `<div class="ticket"><div><p>Room code</p><p class="big-code">${v.code}</p></div><img src="/qr/${v.code}.svg" alt="QR code to join this room">
-      <p class="url">${esc(v.joinUrl.replace(/^https?:\/\//, ''))}</p></div>
+  return ['', `<div class="ticket"><div><p>Game PIN</p><p class="big-code">${v.code}</p></div><img src="/qr/${v.code}.svg" alt="QR code to join this room">
+      <p class="url">Scan it, or type the PIN at<br>${esc(v.joinUrl.replace(/^https?:\/\//, '').replace(/\/\d+$/, ''))}</p></div>
     <button class="btn line" data-do="invite">Share the link</button>
     ${tip('lobby')}
-    ${isHost() ? `<section class="panel set"><button class="pick" data-do="modes"><span><small>Mode</small><b>${esc(v.modeName)}</b></span><span class="change">Change</span></button>
+    ${isHost() ? `<section class="panel set"><div><h2>Pick a mode</h2>${modeBoxes(v)}</div>
       <div><h3>Minutes</h3><div class="times">${times}</div></div>
       <div><h3>Lives each</h3><div class="times two">${[1, 3].map((n) => `<button data-do="lives" data-n="${n}" aria-pressed="${v.lives === n}">${n === 1 ? '1, quick' : '3, longer'}</button>`).join('')}</div></div></section>`
     : `<section class="panel"><h2>${esc(v.modeName)} mode</h2><p>${esc(v.modes.find((m) => m.id === v.mode).about)}</p><p>${v.minutes} minutes, ${v.lives === 1 ? '1 life' : `${v.lives} lives`} each.</p></section>`}
@@ -268,10 +279,20 @@ function lobby(v) {
     <section class="panel"><h2>${v.players.length} ${v.players.length === 1 ? 'player' : 'players'}</h2>${register(rows)}</section>
     ${night(v)}
     <button class="text-btn mid" data-do="face">Change your face</button>
-    <p>Your PIN is <b class="num">${v.me.pin}</b>. You need it only if you change phones.</p>
+    <p>Your own secret number is <b class="num">${v.me.pin}</b>. You need it only if you change phones.</p>
     <div class="stack"><button class="text-btn mid" data-do="rules">How to play</button><button class="text-btn mid" data-do="leave">Leave the room</button></div>`];
 }
 
+let otherOpen = false;
+function modeBoxes(v) {
+  const box = (m, extra = '') => `<button data-do="mode" data-mode="${m.id}" aria-pressed="${v.mode === m.id}">${esc(m.name)}${extra}</button>`;
+  const other = v.modes.slice(4);
+  const now = other.find((m) => m.id === v.mode);
+  return `<div class="modes">${v.modes.slice(0, 4).map((m) => box(m)).join('')}
+    <button class="other" data-do="other" aria-expanded="${otherOpen}" aria-pressed="${!!now}">${now ? esc(now.name) : 'Other'}<svg viewBox="0 0 20 12" aria-hidden="true"><path d="M2 2l8 8 8-8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    ${otherOpen ? `<div class="drop">${other.map((m) => box(m, `<small>${esc(m.about)}</small>`)).join('')}</div>` : ''}</div>
+    <p class="about">${esc(v.modes.find((m) => m.id === v.mode).about)}</p>`;
+}
 const toCheck = (v) => v.own.filter((m) => !m.ok).length;
 const night = (v) => (v.night?.length ? `<section class="panel"><h2>Tonight so far</h2>${register(v.night.map((n) => `<li>${who(n)}<span class="tag">${n.wins} won, ${n.kills} caught</span></li>`))}</section>` : '');
 
@@ -286,7 +307,7 @@ function roll(v) {
 function topBar(v) {
   const n = v.players.filter((p) => p.status === 'in').length;
   return `<header class="bar"><div>${v.final ? '<span class="clock low">Time up</span>' : `<span class="clock num" data-until="${v.endsAt}" data-clock role="timer"></span>`}</div>
-    <span class="left">${n} still in</span>
+    <span class="left">${esc(v.modeName)} mode<br>${n} still in</span>
     <button class="menu-btn" data-do="menu" aria-label="Menu"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M3 6h20M3 13h20M3 20h20" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg></button></header>`;
 }
 
@@ -528,12 +549,12 @@ const actions = {
     if ('again' in b.dataset) { keep.set('tips', []); draw(); toast('Tips are back on.'); }
   }),
   tip: (b) => { learn(b.dataset.id); draw(); },
-  modes: () => openSheet(`<h2>Pick a mode</h2><div class="stack">${view.modes.map((m) => `<button class="mode" data-mode="${m.id}" aria-pressed="${view.mode === m.id}"><b>${esc(m.name)}</b>${esc(m.about)}</button>`).join('')}</div>`,
-    (b) => send({ t: 'mode', mode: b.dataset.mode })),
+  mode: (b) => { otherOpen = false; send({ t: 'mode', mode: b.dataset.mode }); draw(); },
+  other: () => { otherOpen = !otherOpen; draw(); },
   lives: (b) => send({ t: 'lives', lives: Number(b.dataset.n) }),
   face: () => openSheet(`<h2>Your face</h2>${faceEditor}<div class="stack"><button class="btn">Use this face</button></div>`, () => send({ t: 'avatar', avatar: myFace })),
   own: () => openSheet(`<h2>Your own missions</h2><p>${isHost() ? 'Check what people add. Say no to anything unkind.' : 'The host checks it first. Keep it kind: no touching, nothing embarrassing.'}</p>
-    <form class="stack own-form" data-form="own"><label for="own">Get them to…</label><input type="text" id="own" maxlength="${view.limits.own}" autocomplete="off" enterkeyhint="done" placeholder="say our group’s name">
+    <form class="stack own-form" data-form="own"><label for="own">Get them to…</label><input type="text" id="own" maxlength="${view.limits.own}" autocomplete="off" enterkeyhint="done" placeholder="propose to a samosa">
     ${formError.replace('form-error" id="form-error"', 'form-error"')}<button class="btn">Add it</button></form><ul class="own-list" id="own-list"></ul><div class="stack"><button class="btn line">Close</button></div>`,
   (b) => { if (b.dataset.own) send({ t: b.dataset.own, id: b.dataset.id }); },
   () => {
@@ -559,7 +580,7 @@ const actions = {
   },
   'clear-games': () => ask('Clear your past games?', 'This cannot be undone.', 'Clear them', () => { keep.set('games', []); screen = 'home'; draw(); }, 'red'),
   forget: () => { seat.clear(); screen = 'home'; history.replaceState(null, '', '/'); draw(); },
-  invite: () => share(`Play Undercover with us. Room code ${view.code}.`, view.joinUrl),
+  invite: () => share(`Play Undercover with us. Game PIN ${view.code}.`, view.joinUrl),
   minutes: (b) => send({ t: 'minutes', minutes: Number(b.dataset.m) }),
   start: () => send({ t: 'start' }),
   dismiss: () => { dismissed.add(noticeKey(view)); draw(); },
@@ -580,7 +601,7 @@ const actions = {
   end: () => ask('End the match now?', 'It ends for everyone. Whoever has made the most catches wins.', 'End the match', () => send({ t: 'end' }), 'red'),
   again: () => send({ t: 'again' }),
   'share-story': () => share(storyText(view.recap)),
-  menu: () => openSheet(`<h2>Menu</h2><div class="facts"><span>Room code<b>${view.code}</b></span><span>Your PIN<b>${view.me.pin}</b></span></div>
+  menu: () => openSheet(`<h2>Menu</h2><div class="facts"><span>Game PIN<b>${view.code}</b></span><span>Your secret number<b>${view.me.pin}</b></span></div>
     <div class="stack"><button class="btn line" data-do="rules">How to play</button>
     ${isHost() ? '<button class="btn line" data-do="pick-remove">Remove a player</button><button class="btn line" data-do="end">End the match now</button>' : ''}
     <button class="btn line" data-do="leave">Leave the match</button><button class="btn">Back to the game</button></div>`, run),
@@ -594,7 +615,7 @@ app.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.part) return changeFace(b.dataset.part);
-  if (b.dataset.go) { screen = b.dataset.go; draw(); app.querySelector('input')?.focus(); return; }
+  if (b.dataset.go) { if (b.dataset.go === 'home') foundPin = ''; screen = b.dataset.go; draw(); if (screen !== 'home') app.querySelector('input')?.focus(); return; }
   // A question can appear under a thumb that was about to tap something else.
   if (['yes', 'no', 'vote'].includes(b.dataset.do) && Date.now() - questionAt < 700) return;
   if (b.dataset.do) run(b);
@@ -603,7 +624,7 @@ app.addEventListener('submit', (e) => {
   e.preventDefault();
   $('form-error').hidden = true;
   const val = (id) => $(id)?.value.trim();
-  send({ t: e.target.dataset.form, name: val('name'), code: val('code')?.toUpperCase(), pin: val('pin'), avatar: myFace });
+  send({ t: e.target.dataset.form, name: val('name'), code: val('code'), pin: val('pin'), avatar: myFace });
 });
 sheet.addEventListener('submit', (e) => {
   e.preventDefault();

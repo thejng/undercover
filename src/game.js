@@ -37,8 +37,7 @@ const missionText = (room, id) => (MISSION_BY_ID.get(id) ?? room.own.find((m) =>
 
 // ---------- small helpers ----------
 
-const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTVWXYZ'; // no I, L, O or U: easy to read aloud
-export const makeCode = () => Array.from({ length: 4 }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join('');
+export const makeCode = () => String(randomInt(10_000, 100_000)); // the game PIN
 const token = () => randomBytes(18).toString('base64url');
 const pin = () => String(randomInt(1000, 10000));
 
@@ -136,12 +135,12 @@ export const findByToken = (room, t) => {
 export function rejoinWithPin(room, rawName, rawPin, now) {
   const key = nameKey(cleanName(rawName));
   const player = present(room).find((p) => nameKey(p.name) === key);
-  if (!player) fail('pin', 'That nickname and PIN do not match.');
-  if (player.pinLockedUntil > now) fail('pin', 'Too many wrong PINs. Wait two minutes and try again.');
+  if (!player) fail('pin', 'That nickname and secret number do not match.');
+  if (player.pinLockedUntil > now) fail('pin', 'Too many wrong tries. Wait two minutes and try again.');
   if (String(rawPin ?? '').trim() !== player.pin) {
     player.pinFails++;
     if (player.pinFails >= 5) { player.pinFails = 0; player.pinLockedUntil = now + 120_000; }
-    fail('pin', 'That nickname and PIN do not match.');
+    fail('pin', 'That nickname and secret number do not match.');
   }
   player.pinFails = 0;
   player.token = token(); // the old phone stops controlling this seat

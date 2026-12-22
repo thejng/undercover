@@ -11,8 +11,8 @@ test('there are more than 80 different missions', () => {
 test('missions fit on a phone and use the right wording', () => {
   for (const { text } of MISSIONS) {
     assert.ok(text.length <= 95, text);
-    assert.match(text, /^Get .*\.$/, text);
-    assert.match(text, /\bthem\b/, text);
+    assert.match(text, /^[A-Z].*\.$/, text);
+    assert.match(text, /\b(them|they)\b/, text);
   }
 });
 

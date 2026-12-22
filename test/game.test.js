@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as G from '../src/game.js';
 import { MISSIONS, MODES } from '../src/missions.js';
 
+const KNOWN = new Set(MISSIONS.map((m) => m.text));
 const T0 = 1_800_000_000_000;
 const MIN = 60_000;
 
@@ -518,8 +519,10 @@ function assertNoLeak(room, now) {
       assert.equal(json.includes(`"pin":"${other.pin}"`) && other.pin !== me.pin, false, 'PIN leaked');
     }
     const allowed = new Set([view.secret?.mission, view.incoming?.mission, view.onTrial?.mission, view.trial?.mission, view.gotBy?.mission]);
-    const strings = json.match(/Get (?:them|a) [^"]*?\./g) ?? [];
-    for (const s of strings) assert.ok([...allowed].some((a) => a && JSON.stringify(a).includes(s)), `extra mission: ${s}`);
+    for (const s of json.match(/"(?:[^"\\]|\\.)*"/g)) {
+      const text = JSON.parse(s);
+      if (KNOWN.has(text) || text.startsWith('Get them')) assert.ok(allowed.has(text), `extra mission: ${text}`);
+    }
     for (const other of Object.values(room.players).filter((p) => p.id !== me.id && p.missionId)) {
       const text = G.viewFor(room, other.id, now).secret?.mission;
       if (!text || !json.includes(JSON.stringify(text).slice(1, -1))) continue;

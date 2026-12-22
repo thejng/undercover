@@ -49,6 +49,8 @@ async function phone(name, size = { width: 390, height: 780 }) {
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     if (wide > 0) problems.push(`${label}: ${wide}px wider than the phone`);
     const small = await page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.offsetParent && (b.offsetHeight < 44 || b.offsetWidth < 44)).map((b) => b.innerText));
+    const out = await page.evaluate(() => { const t = document.querySelector('.ticket'); return t && t.scrollWidth > t.clientWidth; });
+    if (out) problems.push(`${label}: the PIN and QR do not fit`);
     if (small.length) problems.push(`${label}: small buttons ${small}`);
     await page.screenshot({ path: path.join(shots, `${two(++n)}-${label}.png`), fullPage: full });
   };
@@ -82,25 +84,35 @@ try {
   // ---- getting in ----
   const host = await phone('Aman');
   await host.page.goto(base);
-  await host.see('Start a room');
+  await host.see('Got a game PIN?');
   await host.shot('home');
   await host.tap('[data-do=rules]'); await host.see('How to play'); await host.shot('rules'); await host.page.evaluate(() => document.getElementById('sheet').close());
   await host.tap('[data-go=create]');
   await host.page.type('#name', 'Aman');
   await host.shot('create');
   await host.tap('form .btn.tall');
-  await host.see('Room code');
-  const code = host.page.url().slice(-4);
-  assert.match(code, /^[A-Z]{4}$/);
+  await host.see('Game PIN');
+  await host.page.waitForFunction(() => /^.\d{5}$/.test(location.pathname));
+  const code = host.page.url().slice(-5);
 
   const small = { width: 320, height: 568 };
   for (const [name, size, how] of [['Riya'], ['Kabir', undefined, 'typed'], ['Venkatanarasim', small], ['Zoya'], ['Meera'], ['Dev']]) {
     const p = await phone(name, size);
     if (how === 'typed') {
       await p.page.goto(base);
-      await p.tap('[data-go=join]');
-      await p.page.type('#code', code.toLowerCase());
-    } else await p.page.goto(`${base}/${code}`);
+      await p.page.type('#code', '00000');
+      await p.tap('.join-now .btn');
+      await p.see('No game with that PIN');
+      await p.shot('wrong-pin');
+      await p.page.$eval('#code', (e) => { e.value = ''; });
+      await p.page.type('#code', code);
+      await p.tap('.join-now .btn');
+      await p.see('Join the game');
+      assert.equal(await p.page.$eval('#code', (e) => e.value), code);
+    } else {
+      if (size) { await p.page.goto(base); await p.see('Start a new game'); await p.shot('home-small-phone'); }
+      await p.page.goto(`${base}/${code}`);
+    }
     if (name === 'Kabir') { // tries a name that is taken first
       await p.page.type('#name', 'riya');
       await p.tap('form .btn.tall');
@@ -119,7 +131,11 @@ try {
   }
   await host.see('7 players');
   await host.see('New here?');
-  await host.tap('[data-do=modes]'); await host.see('Close friends only'); await host.shot('modes');
+  await host.tap('[data-do=other]'); await host.see('Mind games'); await host.shot('modes-other', true);
+  await host.tap('[data-mode=chaos]');
+  await by('Kabir').see('Chaos mode');
+  await host.page.waitForFunction(() => document.querySelector('.other').innerText.includes('Chaos') && !document.querySelector('.drop'));
+  await host.shot('modes-chaos');
   await host.tap('[data-mode=filmy]');
   await by('Kabir').see('Filmy mode');
   // A player writes a mission, the host allows it, the others only learn that there is one.
@@ -266,7 +282,7 @@ try {
 
   // ---- someone leaves: C hunted D, D hunted E ----
   await D.menu('leave'); await D.sure();
-  await D.see('Start a room');
+  await D.see('Got a game PIN?');
   await C.see('You have a new target');
   assert.equal((await C.secret()).target, E.name);
   ok('leaver: loop repaired');

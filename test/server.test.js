@@ -21,6 +21,8 @@ function phone(port) {
     if (m.t === 'seat') p.seat = m;
     if (m.t === 'error') p.errors.push(m);
     if (m.t === 'gone') p.gone = m.reason;
+    if (m.t === 'version') p.version = m.v;
+    if (m.t === 'found') p.found = m.code;
   });
   p.send = (m) => ws.send(JSON.stringify(m));
   p.open = new Promise((ok) => ws.on('open', ok));
@@ -97,6 +99,24 @@ test('moving a seat with the PIN signs the old phone out', async (t) => {
   await until(() => fresh.gone && a.view.players.length === 1);
 });
 
+test('a game PIN can be checked before joining, and every phone learns the page version', async (t) => {
+  const app = createApp({ dataFile: tmp(), tickMs: 50 });
+  t.after(() => app.close());
+  const port = await app.listen(0, '127.0.0.1');
+  const [host] = await table(port, ['Aman']);
+  assert.match(host.seat.code, /^[1-9]\d{4}$/);
+  const p = phone(port);
+  await p.open;
+  p.send({ t: 'find', code: '00000' });
+  await until(() => p.errors.length);
+  assert.equal(p.errors[0].code, 'no_room');
+  p.send({ t: 'find', code: ` ${host.seat.code} ` });
+  await until(() => p.found);
+  assert.equal(p.found, host.seat.code);
+  assert.equal(p.view, null, 'checking does not join');
+  assert.ok(p.version && p.version === host.version);
+});
+
 test('junk messages do not break the server', async (t) => {
   const app = createApp({ dataFile: tmp(), tickMs: 50 });
   t.after(() => app.close());
@@ -116,8 +136,8 @@ test('pages are served, and files outside the public folder are not', async (t) 
   t.after(() => app.close());
   const port = await app.listen(0, '127.0.0.1');
   const get = (u) => fetch(`http://127.0.0.1:${port}${u}`);
-  for (const u of ['/', '/ABCD', '/app.js', '/style.css', '/sw.js', '/manifest.webmanifest', '/healthz', '/qr/ABCD.svg', '/icons/icon-192.png']) assert.equal((await get(u)).status, 200, u);
-  for (const u of ['/..%2fpackage.json', '/..%5cpackage.json', '/%2e%2e/server.js', '/nothing-here', '/fonts', '/%']) assert.ok((await get(u)).status >= 400, u);
+  for (const u of ['/', '/12345', '/app.js', '/style.css', '/sw.js', '/manifest.webmanifest', '/healthz', '/qr/12345.svg', '/icons/icon-192.png']) assert.equal((await get(u)).status, 200, u);
+  for (const u of ['/..%2fpackage.json', '/..%5cpackage.json', '/%2e%2e/server.js', '/nothing-here', '/ABCD', '/fonts', '/%']) assert.ok((await get(u)).status >= 400, u);
 });
 
 test('a damaged save file does not stop the server', async () => {

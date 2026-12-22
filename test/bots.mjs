@@ -1,9 +1,9 @@
-// Practice players for a real room:  node test/bots.mjs https://host/ABCD 4
+// Practice players for a real room:  node test/bots.mjs https://host/12345 4
 // Each bot is an ordinary phone: it only knows what the server tells that seat.
 import { WebSocket } from 'ws';
 
 const url = new URL(process.argv[2]);
-const code = url.pathname.slice(1).toUpperCase();
+const code = url.pathname.slice(1);
 const names = ['Bot Chintu', 'Bot Pinky', 'Bot Golu', 'Bot Simran', 'Bot Raju', 'Bot Tina'].slice(0, Number(process.argv[3]) || 4);
 const stopAt = Date.now() + 90 * 60_000;
 const between = (a, b) => (a + Math.random() * (b - a)) * 1000;
